@@ -3,10 +3,38 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from typing import Any
 
 ENTITY_LIMITS = {"function_complexity": 10, "function_length": 75, "module_lines": 800}
+# A cross-component dependency is an entity too, but it has no number: it is
+# either present or absent, and it is judged against the base revision.
+EDGE_METRIC = "component_edge"
 MODES = {"invariant", "review", "context"}
+_ENFORCEMENT = ("enforce_new", "enforce_worsened", "enforce_new_edges")
+
+
+def merge_exception_files(architecture: dict, files: dict[str, str]) -> dict:
+    """Add one-exception-per-file TOML texts to the inline ``[[exceptions]]``.
+
+    ``files`` maps a file name to its text (callers do the I/O). Each file is
+    one exception table. A file that cannot be read as one still produces an
+    entry, so ``policy_errors`` reports it instead of silently dropping it.
+    """
+    inline = architecture.get("exceptions", [])
+    merged = list(inline) if isinstance(inline, list) else inline
+    if not isinstance(merged, list):
+        return architecture
+    for name in sorted(files):
+        try:
+            merged.append({**tomllib.loads(files[name]), "file": name})
+        except tomllib.TOMLDecodeError as exc:
+            merged.append({"file": name, "error": str(exc)})
+    return {**architecture, "exceptions": merged} if files else architecture
+
+
+def edge_name(edge: dict) -> str:
+    return f"{edge['source']} -> {edge['target']}"
 
 
 def policy_mode(config: dict, key: str) -> str:
@@ -18,14 +46,13 @@ def policy_config(architecture: dict) -> dict:
     review = architecture.get("review", {})
     return {
         "unknown_settings": sorted(
-            set(review) - set(ENTITY_LIMITS) - {"enforce_new", "enforce_worsened"}
+            set(review) - set(ENTITY_LIMITS) - set(_ENFORCEMENT)
         ),
         "budgets": architecture.get("budgets", {}),
         "policies": architecture.get("policies", {}),
         "limits": {key: review.get(key, value) for key, value in ENTITY_LIMITS.items()},
         "exceptions": architecture.get("exceptions", []),
-        "enforce_new": review.get("enforce_new", False),
-        "enforce_worsened": review.get("enforce_worsened", False),
+        **{key: review.get(key, False) for key in _ENFORCEMENT},
     }
 
 
@@ -43,14 +70,14 @@ def policy_errors(config: dict) -> list[str]:
     for key, limit in config.get("budgets", {}).items():
         if type(limit) is not int or limit < 0:
             errors.append(f"Invalid budget {key}={limit!r}")
-    known = set(config.get("budgets", {})) | set(ENTITY_LIMITS)
+    known = set(config.get("budgets", {})) | set(ENTITY_LIMITS) | {EDGE_METRIC}
     for key, mode in config.get("policies", {}).items():
         if key not in known or mode not in MODES:
             errors.append(f"Invalid policy {key}={mode!r}")
     for key, limit in config.get("limits", {}).items():
         if type(limit) is not int or limit < 0:
             errors.append(f"Invalid threshold {key}={limit!r}")
-    for key in ("enforce_new", "enforce_worsened"):
+    for key in _ENFORCEMENT:
         if type(config.get(key, False)) is not bool:
             errors.append(f"{key} must be a boolean")
     seen = set()
@@ -58,9 +85,18 @@ def policy_errors(config: dict) -> list[str]:
         if not isinstance(exc, dict):
             errors.append("Each exception must be a table")
             continue
+        if exc.get("error"):
+            errors.append(
+                f"Unreadable exception file {exc.get('file')}: {exc['error']}"
+            )
+            continue
         metric, target = exc.get("metric"), exc.get("target")
         identity = (metric, target)
-        if metric not in ENTITY_LIMITS or not isinstance(target, str) or not target:
+        if (
+            (metric not in ENTITY_LIMITS and metric != EDGE_METRIC)
+            or not isinstance(target, str)
+            or not target
+        ):
             errors.append(f"Invalid exception target: {identity}")
             continue
         if identity in seen:
@@ -68,7 +104,10 @@ def policy_errors(config: dict) -> list[str]:
         seen.add(identity)
         if policy_mode(config, metric) != "review":
             errors.append(f"Exceptions require a review policy: {identity}")
-        if (
+        if metric == EDGE_METRIC:
+            if "limit" in exc:
+                errors.append(f"A dependency exception takes no limit: {identity}")
+        elif (
             type(exc.get("limit")) is not int
             or exc["limit"] < config.get("limits", ENTITY_LIMITS)[metric]
         ):
@@ -79,9 +118,13 @@ def policy_errors(config: dict) -> list[str]:
     return errors
 
 
+def _exceptions(config: dict) -> dict[tuple, dict]:
+    return {(e.get("metric"), e.get("target")): e for e in config.get("exceptions", [])}
+
+
 def violations(metrics: dict, config: dict | None = None) -> list[dict]:
     config = config if config is not None else metrics.get("review", {})
-    exceptions = {(e["metric"], e["target"]): e for e in config.get("exceptions", [])}
+    exceptions = _exceptions(config)
     rows = []
     for metric, section, field in (
         ("function_complexity", "functions", "complexity"),
@@ -116,8 +159,8 @@ def compatibility(old: dict, new: dict) -> list[str]:
     a, b = old.get("measurement", {}), new.get("measurement", {})
     if not a or not b:
         return [
-            "Measurement provenance is missing; historical values are not verified "
-            + "comparable."
+            "Measurement provenance is missing; historical values are not verified"
+            + " comparable."
         ]
     messages = []
     for key in (
@@ -130,8 +173,8 @@ def compatibility(old: dict, new: dict) -> list[str]:
     ):
         if a.get(key) != b.get(key):
             messages.append(
-                f"Measurement {key} changed; review this boundary before "
-                + "interpreting trends."
+                f"Measurement {key} changed; review this boundary before"
+                + " interpreting trends."
             )
     return messages
 
@@ -176,6 +219,38 @@ def violation_changes(old: dict, new: dict) -> list[dict]:
         after_value = new.get(section, {}).get(identity[1], {}).get(field)
         row.update(status=status, before=before_value, after=after_value)
         rows.append(row)
+    return rows
+
+
+def edge_changes(old: dict, new: dict) -> list[dict]:
+    """Cross-component dependencies added or removed since the base revision.
+
+    The base-relative counterpart of a pinned ``cross_component_edges`` count:
+    a new dependency is a finding in the PR that introduces it, whatever the
+    total was. Nothing is inferred when either revision lacks edge detail.
+    """
+    if "edges" not in old.get("graph", {}) or "edges" not in new.get("graph", {}):
+        return []
+    config = new.get("review", {})
+    exceptions = _exceptions(config)
+    mode = policy_mode(config, EDGE_METRIC)
+    before = {edge_name(e): e for e in old["graph"]["edges"]}
+    after = {edge_name(e): e for e in new["graph"]["edges"]}
+    rows = []
+    for target in sorted(before.keys() ^ after.keys()):
+        exc = exceptions.get((EDGE_METRIC, target), {})
+        rows.append(
+            {
+                "metric": EDGE_METRIC,
+                "target": target,
+                "status": "new" if target in after else "removed",
+                "policy": mode,
+                "accepted": mode == "review" and bool(exc),
+                "reason": exc.get("reason", ""),
+                "review": exc.get("review", ""),
+                "imports": (after.get(target) or before[target]).get("imports", []),
+            }
+        )
     return rows
 
 
@@ -276,14 +351,7 @@ def dependency_diagram(old: dict, new: dict) -> str:
 
 def _configuration_changes(old: dict, new: dict) -> list[dict]:
     rows = []
-    for field in (
-        "budgets",
-        "policies",
-        "limits",
-        "exceptions",
-        "enforce_new",
-        "enforce_worsened",
-    ):
+    for field in ("budgets", "policies", "limits", "exceptions", *_ENFORCEMENT):
         a, b = old.get("review", {}).get(field), new.get("review", {}).get(field)
         if a != b:
             rows.append({"key": field, "before": a, "after": b})
@@ -294,8 +362,8 @@ def report(old: dict, new: dict) -> dict:
     warnings = compatibility(old, new)
     if "edges" not in old.get("graph", {}) or "edges" not in new.get("graph", {}):
         warnings.append(
-            "Detailed dependency data is unavailable at one revision; no edge "
-            + "comparison is inferred."
+            "Detailed dependency data is unavailable at one revision; no edge"
+            + " comparison is inferred."
         )
     changes = violation_changes(old, new)
     config = new.get("review", {})
@@ -323,15 +391,35 @@ def report(old: dict, new: dict) -> dict:
         not comparable(old, new) or "functions" not in old or "functions" not in new
     ):
         warnings.append(
-            "Changed-code enforcement requires comparable function snapshots; "
-            + "establish a baseline first."
+            "Changed-code enforcement requires comparable function snapshots;"
+            + " establish a baseline first."
         )
         blocked.append({"target": "baseline", "metric": "comparability"})
-    active = {(row["metric"], row["target"]) for row in violations(new)}
+    edges = edge_changes(old, new)
+    if config.get("enforce_new_edges", False):
+        if not comparable(old, new) or "edges" not in old.get("graph", {}):
+            warnings.append(
+                "Dependency enforcement requires comparable edge detail at the base"
+                + " revision."
+            )
+            blocked.append({"target": "baseline", "metric": EDGE_METRIC})
+        blocked.extend(
+            row
+            for row in edges
+            if row["status"] == "new"
+            and row["policy"] == "review"
+            and not row["accepted"]
+        )
+    blocked.extend(
+        row for row in edges if row["status"] == "new" and row["policy"] == "invariant"
+    )
+    active = {(row["metric"], row["target"]) for row in violations(new)} | {
+        (EDGE_METRIC, edge_name(e)) for e in new.get("graph", {}).get("edges", [])
+    }
     retired = [
         e
         for e in config.get("exceptions", [])
-        if (e["metric"], e["target"]) not in active
+        if (e.get("metric"), e.get("target")) not in active
     ]
     suggestions = []
     for row in changes:
@@ -342,8 +430,8 @@ def report(old: dict, new: dict) -> dict:
             and row["after"] < row["exception_limit"]
         ):
             suggestions.append(
-                f"Review lowering {row['metric']} exception for {row['target']} to "
-                + f"{row['after']}."
+                f"Review lowering {row['metric']} exception for {row['target']}"
+                + f" to {row['after']}."
             )
     suggestions.extend(
         f"Review removing exception {e['metric']} for {e['target']}." for e in retired
@@ -360,8 +448,8 @@ def report(old: dict, new: dict) -> dict:
             blocked.append({"target": "repository", "metric": key})
         if 0 <= actual < limit and mode != "context":
             suggestions.append(
-                f"Review lowering budget {key}: actual {actual}, accepted ceiling "
-                + f"{limit}."
+                f"Review lowering budget {key}: actual {actual},"
+                + f" accepted ceiling {limit}."
             )
     return {
         "budgets": [
@@ -379,6 +467,7 @@ def report(old: dict, new: dict) -> dict:
         },
         "warnings": warnings,
         "violations": changes,
+        "edges": edges,
         "structure": structure_changes(old, new),
         "configuration": _configuration_changes(old, new),
         "evidence_changes": _set_changes(
@@ -433,11 +522,21 @@ def render_report(result: dict) -> str:
         + " |"
         for row in result["violations"]
     )
+    for row in result.get("edges", []):
+        note = "unaccepted"
+        if row["accepted"]:
+            note = "accepted: " + cell(row["reason"]) + " (" + cell(row["review"]) + ")"
+        lines.append(
+            f"- {row['status']} dependency {cell(row['target'])}"
+            + f" ({row['policy']}; {note})"
+            if row["status"] == "new"
+            else f"- removed dependency {cell(row['target'])}"
+        )
     for row in result["budgets"]:
         if row["actual"] is not None and row["actual"] > row["limit"]:
             lines.append(
-                f"- {row['policy']} budget {row['key']}: {row['actual']} exceeds "
-                + f"{row['limit']}."
+                f"- {row['policy']} budget {row['key']}: {row['actual']}"
+                + f" exceeds {row['limit']}."
             )
     for row in result["structure"]:
         lines.append(f"- {row['kind']} {row['status']}: {cell(row['item'])}")
@@ -446,10 +545,10 @@ def render_report(result: dict) -> str:
     for key in ("branch_coverage", "mutation"):
         evidence = result.get("quality", {}).get(key, {})
         lines.append(
-            f"- {key}: {cell(evidence.get('status', 'missing'))}; value "
-            + f"{cell(evidence.get('value'))}; scope "
-            + f"{cell(evidence.get('scope', 'not recorded'))}; evidence "
-            + f"{cell(evidence.get('reference', 'not recorded'))}"
+            f"- {key}: {cell(evidence.get('status', 'missing'))};"
+            + f" value {cell(evidence.get('value'))};"
+            + f" scope {cell(evidence.get('scope', 'not recorded'))};"
+            + f" evidence {cell(evidence.get('reference', 'not recorded'))}"
         )
     for outcome in result.get("quality", {}).get("outcomes", []):
         lines.append(
@@ -457,8 +556,8 @@ def render_report(result: dict) -> str:
         )
     for row in result["configuration"]:
         lines.append(
-            f"- Policy/configuration {row['key']}: {cell(row['before'])} → "
-            + f"{cell(row['after'])}"
+            f"- Policy/configuration {row['key']}: {cell(row['before'])}"
+            + f" → {cell(row['after'])}"
         )
     lines.extend(f"- {cell(s)}" for s in result["suggestions"])
     if result["blocked"]:
