@@ -1,0 +1,11 @@
+metric = "function_length"
+target = "lithos_lens.config._parse_tasks"
+limit = 80
+reason = """
+One flat list with one bounded parse call per [lithos-lens.tasks] knob, so it
+grows by one entry per knob; this change adds epic_cache_ttl_s (Lithos task
+f7b86374). Splitting the list, or parsing the knobs from a name-to-default
+table, would only move the same entries and lose the type checker's view of
+TasksConfig's fields.
+"""
+review = "Lithos task f7b86374"

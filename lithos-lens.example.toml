@@ -31,6 +31,11 @@ default_time_range_days = 30    # resolved-at window for the completed/cancelled
 # whole leading blocks up to this budget and links on with "see more". The
 # detail page that link leads to never truncates. 0 = never truncate anywhere.
 description_preview_chars = 600
+# How long the epic strip may reuse one epic's subtree (one
+# lithos_task_children read per open epic). Task events evict an entry at once,
+# so this only bounds a child moved by an edge upsert, which emits no event.
+# 0 = no cache: every board render re-reads every open epic's subtree.
+epic_cache_ttl_s = 600
 # Needs-attention thresholds (rules 3-6; unsatisfiable blockers and cycles are
 # intrinsic and always flagged).
 gate_waiting_attention_hours = 24   # human gate waiting on a person

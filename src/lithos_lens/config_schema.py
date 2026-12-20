@@ -56,6 +56,10 @@ DEFAULT_TASKS_DEFAULT_TIME_RANGE_DAYS = 30
 # minimum is 0 and not 1 (MIN_TASKS_INT_KNOBS). The detail page never truncates
 # whatever this says: it is the canonical full view.
 DEFAULT_TASKS_DESCRIPTION_PREVIEW_CHARS = 600
+# How long the epic strip may reuse an epic's subtree (§5.2.1). Task events
+# evict an entry sooner, so this bounds only what emits no event: a child
+# re-parented by an edge upsert. 0 turns the cache off.
+DEFAULT_TASKS_EPIC_CACHE_TTL_S = 600
 # Needs-attention rule thresholds (REQUIREMENTS §5.2.2 rules 3-6). Rules 1
 # (unsatisfiable blocker) and 2 (cycle) are intrinsic and have no knob.
 DEFAULT_TASKS_GATE_WAITING_ATTENTION_HOURS = 24
@@ -89,6 +93,8 @@ DEFAULT_TASKS_AGENT_INACTIVE_DAYS = DEFAULT_AGENT_INACTIVE_DAYS
 MIN_TASKS_INT_KNOBS: dict[str, int] = {
     # 0 = never truncate a description, the documented opt-out.
     "description_preview_chars": 0,
+    # 0 = no epic subtree cache: every render re-reads every subtree.
+    "epic_cache_ttl_s": 0,
 }
 MAX_TASKS_INT_KNOBS: dict[str, int] = {
     "gate_waiting_attention_hours": 8760,
@@ -242,6 +248,8 @@ class TasksConfig:
     default_time_range_days: int = DEFAULT_TASKS_DEFAULT_TIME_RANGE_DAYS
     # Board-row description budget (§5.3); 0 never truncates.
     description_preview_chars: int = DEFAULT_TASKS_DESCRIPTION_PREVIEW_CHARS
+    # Epic-strip subtree cache TTL, in seconds; 0 turns the cache off.
+    epic_cache_ttl_s: int = DEFAULT_TASKS_EPIC_CACHE_TTL_S
     # Needs-attention thresholds; ``frontier.AttentionPolicy`` consumes them.
     gate_waiting_attention_hours: int = DEFAULT_TASKS_GATE_WAITING_ATTENTION_HOURS
     claim_expiring_soon_minutes: int = DEFAULT_TASKS_CLAIM_EXPIRING_SOON_MINUTES

@@ -3,7 +3,7 @@
 
 # Events
 
-Shared Lithos event subscription and browser fan-out over SSE (LensEvent, EventHub): the task, system and knowledge scopes, the two browser streams each subscriber queue is on, and the caches patched before each fan-out (the task graph's edge cache, and the knowledge graph's edge-table snapshot and note facts).
+Shared Lithos event subscription and browser fan-out over SSE (LensEvent, EventHub): the task, system and knowledge scopes, the two browser streams each subscriber queue is on, and the caches patched before each fan-out (the task graph's edge cache, the epic strip's subtree cache, and the knowledge graph's edge-table snapshot and note facts).
 
 **Tier:** Core
 

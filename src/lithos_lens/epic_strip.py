@@ -24,8 +24,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import NamedTuple, Protocol, cast
+from functools import partial
+from typing import NamedTuple, Protocol
 
+from lithos_lens.epic_cache import EpicSubtree, EpicSubtreeCache
 from lithos_lens.tasks import EpicRollup, TaskRecord
 
 # Only ``task``-typed descendants count as work (mirrors ``frontier``): nested
@@ -68,30 +70,47 @@ EPIC_TASK_TYPE = "epic"
 EPIC_FANOUT_BATCH = 8
 
 
-def build_epic_rollup(
-    epic: TaskRecord,
-    children: Sequence[TaskRecord],
-) -> EpicRollup:
-    """Roll one epic's recursive children up into its progress chip.
+def subtree_of(children: Sequence[TaskRecord]) -> EpicSubtree:
+    """Reduce one epic's recursive children to its counts and members.
 
     ``children`` is the ``lithos_task_children(recursive=True,
     include_closed=True)`` answer, so it is the whole subtree in every status.
     Progress counts only WORKABLE descendants and drops cancelled ones from the
-    denominator — see :class:`~lithos_lens.tasks.EpicRollup` for why — while the
-    scope set keeps EVERY descendant id, whatever its type or status. This pure
-    function always reports the full set; ``_load_children_batch`` is where it
-    is dropped for the epics whose set nothing will read.
+    denominator (see :class:`~lithos_lens.tasks.EpicRollup` for why), while the
+    member set keeps EVERY descendant id, whatever its type or status.
     """
     workable = [task for task in children if task.task_type == WORKABLE_TASK_TYPE]
     done = sum(1 for task in workable if task.status == "completed")
     cancelled = sum(1 for task in workable if task.status == "cancelled")
-    return EpicRollup(
-        task=epic,
+    return EpicSubtree(
         done=done,
         total=len(workable) - cancelled,
         cancelled=cancelled,
         descendant_ids=frozenset(task.id for task in children if task.id),
     )
+
+
+def rollup_of(epic: TaskRecord, subtree: EpicSubtree) -> EpicRollup:
+    """One epic's progress chip, with its full descendant set.
+
+    ``_load_children_batch`` is where the set is dropped for the epics whose
+    set nothing will read.
+    """
+    return EpicRollup(
+        task=epic,
+        done=subtree.done,
+        total=subtree.total,
+        cancelled=subtree.cancelled,
+        descendant_ids=subtree.descendant_ids,
+    )
+
+
+def build_epic_rollup(
+    epic: TaskRecord,
+    children: Sequence[TaskRecord],
+) -> EpicRollup:
+    """Roll one epic's recursive children up into its progress chip."""
+    return rollup_of(epic, subtree_of(children))
 
 
 async def load_epic_rollups(
@@ -100,6 +119,7 @@ async def load_epic_rollups(
     *,
     selected: str,
     visible_ids: frozenset[str] | None,
+    cache: EpicSubtreeCache | None = None,
 ) -> EpicStrip:
     """Fan ``lithos_task_children`` out over EVERY open epic in the snapshot.
 
@@ -111,6 +131,11 @@ async def load_epic_rollups(
     reduced to rollups by ``_load_children_batch`` before the next is issued.
     Per-subtree truncation is deliberately NOT applied: a clipped subtree would
     report a wrong ``5/8`` and silently shrink the scope.
+
+    With a ``cache`` (the dashboard passes the process-wide one), only the
+    epics it cannot answer are read: a board refresh with nothing changed
+    under its epics reads no subtree at all (Lithos task f7b86374). Without
+    one, every subtree is read, as before.
 
     ``visible_ids`` is what the strip is SCOPED to (§5.2.1): the ids of the
     rows the board renders under its other filters. A chip is kept when the
@@ -141,6 +166,7 @@ async def load_epic_rollups(
             epics[start : start + EPIC_FANOUT_BATCH],
             selected=selected,
             visible_ids=visible_ids,
+            cache=cache,
         )
         rollups.extend(batch_rollups)
         failed = failed or batch_failed
@@ -154,14 +180,14 @@ async def _load_children_batch(
     *,
     selected: str,
     visible_ids: frozenset[str] | None,
+    cache: EpicSubtreeCache | None,
 ) -> tuple[list[EpicRollup], bool, int]:
     """Read one batch of epics' subtrees concurrently and reduce them to chips.
 
-    A separate frame on purpose: the bulky part — the raw ``task_children``
-    responses — is local to it and released when it RETURNS, so the caller
-    never holds a finished batch's subtrees (nor the loop variables pointing
-    into them) while the next batch is in flight. That, with the batch size, is
-    what bounds how many subtrees are resident at once.
+    The bulky part, the raw ``task_children`` responses, never leaves
+    ``_read_subtree``: each one is reduced to an :class:`EpicSubtree` as it
+    arrives, so with the batch size, at most ``EPIC_FANOUT_BATCH`` raw
+    subtrees are resident at once.
 
     What survives the frame is one small ``EpicRollup`` per epic. Even there,
     ``descendant_ids`` is kept ONLY for the selected epic: those reads are
@@ -174,10 +200,7 @@ async def _load_children_batch(
     bool per epic, and the count of chips dropped — is what leaves.
     """
     results = await asyncio.gather(
-        *(
-            lithos.task_children(epic.id, recursive=True, include_closed=True)
-            for epic in batch
-        ),
+        *(_subtree(lithos, epic.id, cache) for epic in batch),
         return_exceptions=True,
     )
     rollups: list[EpicRollup] = []
@@ -187,7 +210,7 @@ async def _load_children_batch(
         if isinstance(result, BaseException):
             failed = True
             continue
-        rollup = build_epic_rollup(epic, cast(list[TaskRecord], result))
+        rollup = rollup_of(epic, result)
         is_selected = bool(selected) and epic.id == selected
         # The SELECTED epic is never hidden, whatever the filters leave of it:
         # its chip is the live scope (dropping it would silently unscope the
@@ -204,6 +227,21 @@ async def _load_children_batch(
             )
         )
     return rollups, failed, hidden
+
+
+async def _subtree(
+    lithos: EpicChildrenClient, epic_id: str, cache: EpicSubtreeCache | None
+) -> EpicSubtree:
+    """One epic's subtree, through the cache when there is one."""
+    read = partial(_read_subtree, lithos)
+    if cache is None:
+        return await read(epic_id)
+    return await cache.subtree(epic_id, read)
+
+
+async def _read_subtree(lithos: EpicChildrenClient, epic_id: str) -> EpicSubtree:
+    children = await lithos.task_children(epic_id, recursive=True, include_closed=True)
+    return subtree_of(children)
 
 
 def _on_this_board(

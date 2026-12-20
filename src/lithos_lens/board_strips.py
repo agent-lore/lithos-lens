@@ -39,6 +39,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
+from lithos_lens.epic_cache import EpicSubtreeCache
 from lithos_lens.epic_strip import (
     EpicChildrenClient,
     EpicStrip,
@@ -117,6 +118,7 @@ async def load_board_strips(
     *,
     filters: TaskFilters,
     open_row_types: Collection[str] | None,
+    epic_cache: EpicSubtreeCache | None = None,
 ) -> BoardStrips:
     """Assemble both strips from the reads currently in hand.
 
@@ -139,6 +141,7 @@ async def load_board_strips(
             filters=filters,
             open_row_types=open_row_types,
         ),
+        cache=epic_cache,
     )
     scope_ids = epic_scope_ids(epics.rollups)
     return BoardStrips(

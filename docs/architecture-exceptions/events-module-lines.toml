@@ -1,0 +1,13 @@
+metric = "module_lines"
+target = "lithos_lens.events"
+limit = 820
+reason = """
+The hub's pre-fan-out cache hook grew by one cache (the epic strip's subtree
+cache, Lithos task f7b86374). It has to live in EventHub.publish so a cache is
+evicted before the event reaches a browser; moving it out would split one
+ordering rule across two modules. The responsibility is the same one grown,
+not a second one. If events.py grows again, the seam to extract is the Lithos
+SSE wire parsing (_iter_sse_lines, parse_lithos_sse_frame,
+normalize_lithos_event), which is independent of the hub.
+"""
+review = "Lithos task f7b86374"

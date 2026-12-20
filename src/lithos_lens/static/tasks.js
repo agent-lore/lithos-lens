@@ -77,6 +77,11 @@
   // Refresh a beat AFTER the instant, so a slightly fast browser clock does
   // not ask Lithos before the gate has lapsed there.
   const GATE_REFRESH_GRACE_MS = 500;
+  // `EventSource.OPEN`, spelled out because the test harnesses stub the class.
+  const EVENT_SOURCE_OPEN = 1;
+  // Set when a refresh was asked for while the tab was hidden; paid once, when
+  // the tab is shown again (see `refreshFragments`).
+  let refreshOwed = false;
   let currentLiveState = "paused";
   let currentLiveDetail = "Reconnecting; polling fallback is active";
 
@@ -99,7 +104,27 @@
 
   function startPolling() {
     if (pollTimer) return;
-    pollTimer = window.setInterval(refreshFragments, autoRefreshIntervalMs);
+    pollTimer = window.setInterval(pollTick, autoRefreshIntervalMs);
+  }
+
+  // One fallback tick: re-dial a stream that has not come back, then refresh.
+  //
+  // The browser re-dials a dropped EventSource by itself, but never one it has
+  // CLOSED. Any non-200 answer (Lens's own 503 at the subscriber cap, a
+  // proxy's 502) closes it for good, and the tab then polled forever: Lithos
+  // task f7b86374 found a tab polling production for hours with no reconnect
+  // ever reaching Lens. A tick runs only after the stream has been down for a
+  // whole interval, so this is at most one new connection per interval: the
+  // poll cadence is the backoff. A stream still CONNECTING by then is replaced
+  // too: its own retries have had a whole interval, and Lens replays nothing to
+  // a browser stream, so a fresh one loses nothing.
+  function pollTick() {
+    if (!streamIsOpen()) connect();
+    refreshFragments();
+  }
+
+  function streamIsOpen() {
+    return Boolean(eventSource) && eventSource.readyState === EVENT_SOURCE_OPEN;
   }
 
   function stopPolling() {
@@ -137,6 +162,7 @@
     // rather than at each caller so the poll fallback, the debounced reconcile
     // and the gate timer are all covered by the one rule.
     if (config.liveRefresh === false) return;
+    if (deferredWhileHidden()) return;
     if (refreshInFlight) {
       refreshQueued = true;
       return;
@@ -146,7 +172,7 @@
       do {
         refreshQueued = false;
         await runRefresh();
-      } while (refreshQueued);
+      } while (refreshQueued && !deferredWhileHidden());
     } finally {
       refreshInFlight = false;
       // A REJECTED render jumps straight here, past the `while (refreshQueued)`
@@ -163,6 +189,18 @@
         scheduleReconcile();
       }
     }
+  }
+
+  // A hidden tab renders nothing. Nobody is looking, and each render costs
+  // Lithos one subtree read per open epic it cannot answer from cache: a tab
+  // left open overnight was most of production's traffic (f7b86374). The
+  // refresh is owed instead, and paid once when the tab is shown. Checked
+  // again before a coalesced pass, since the tab may have been hidden while
+  // the previous render was in flight.
+  function deferredWhileHidden() {
+    if (document.visibilityState !== "hidden") return false;
+    refreshOwed = true;
+    return true;
   }
 
   async function runRefresh() {
@@ -1121,6 +1159,18 @@
     document.addEventListener("DOMContentLoaded", startStream);
     window.addEventListener("load", startStream);
   }
+
+  // Shown again: pay the refresh a hidden tab put off, and re-dial a stream
+  // that went down meanwhile instead of waiting out the rest of a poll
+  // interval.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") return;
+    if (streamStarted && !streamIsOpen()) connect();
+    if (refreshOwed) {
+      refreshOwed = false;
+      refreshFragments();
+    }
+  });
 
   // The seam the graph page's canvas opens the panel through (D9: ONE panel
   // implementation for rows and nodes). A Cytoscape node is drawn on a canvas

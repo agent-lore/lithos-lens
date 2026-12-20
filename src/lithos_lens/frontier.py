@@ -51,6 +51,7 @@ from lithos_lens.agent_picker import DEFAULT_AGENT_INACTIVE_DAYS
 from lithos_lens.attention import AttentionPolicy, flag_attention
 from lithos_lens.board_strips import load_board_strips
 from lithos_lens.dashboard import DashboardData, TaskSummary
+from lithos_lens.epic_cache import EpicSubtreeCache
 from lithos_lens.filter_options import build_filter_options
 from lithos_lens.frontier_fallback import flat_open_sections
 from lithos_lens.frontier_join import (
@@ -155,6 +156,7 @@ async def load_dashboard(
     attention: AttentionPolicy | None = None,
     agent_inactive_days: int = DEFAULT_AGENT_INACTIVE_DAYS,
     now: datetime | None = None,
+    epic_cache: EpicSubtreeCache | None = None,
 ) -> DashboardData:
     """Assemble the dashboard from the parallel Lithos reads.
 
@@ -178,6 +180,8 @@ async def load_dashboard(
     Once the partition settles, ``flag_attention`` promotes the rows that need
     an operator into Needs attention. ``attention`` and ``agent_inactive_days``
     carry the config thresholds; ``now`` is injectable so the ages are testable.
+    ``epic_cache`` is the process-wide subtree cache the epic strip reads
+    through; without one, every open epic's subtree is read.
     """
     errors: list[str] = []
     policy = attention or AttentionPolicy()
@@ -348,6 +352,7 @@ async def load_dashboard(
         generation.closed_results,
         filters=filters,
         open_row_types=PLACED_OPEN_TYPES if frontier_ok else None,
+        epic_cache=epic_cache,
     )
     scope_ids = strips.scope_ids
 
@@ -385,6 +390,7 @@ async def load_dashboard(
                     generation.closed_results,
                     filters=filters,
                     open_row_types=PLACED_OPEN_TYPES,
+                    epic_cache=epic_cache,
                 )
                 scope_ids = strips.scope_ids
                 state = _partition_state(generation, scope_ids)

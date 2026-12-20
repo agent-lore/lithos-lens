@@ -4368,6 +4368,54 @@ def test_epic_strip_chip_shows_recursive_subtree_progress(
     assert 'data-task-id="epic-1"' not in text
 
 
+def _count_subtree_reads(fake: TaskFakeLithosClient) -> list[str]:
+    reads: list[str] = []
+    read_children = fake.task_children
+
+    async def counting(task_id: str, **kwargs: bool) -> list[TaskRecord]:
+        reads.append(task_id)
+        return await read_children(task_id, **kwargs)
+
+    fake.task_children = counting  # type: ignore[method-assign]
+    return reads
+
+
+def test_a_second_board_render_reads_no_epic_subtree(
+    lithos_lens_config_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lithos task f7b86374: a board refresh with nothing changed under its
+    epics must not re-read their subtrees. With the event stream live (the
+    in-process hub of fake mode), the route reads through the app's epic
+    cache, so the second render draws the same chip from it."""
+    monkeypatch.setenv("LITHOS_LENS_FAKE_LITHOS", "1")
+    fake = _with_epic(TaskFakeLithosClient())
+    reads = _count_subtree_reads(fake)
+
+    with _client(lithos_lens_config_env, fake) as client:
+        first = client.get("/tasks?status=open&since=2026-04-01")
+        second = client.get("/tasks?status=open&since=2026-04-01")
+
+    assert first.status_code == second.status_code == 200
+    assert reads == ["epic-1"]
+    assert ">5/8<" in second.text
+
+
+def test_without_a_live_event_stream_every_render_reads_the_subtrees(
+    lithos_lens_config_env: Path,
+) -> None:
+    """Events are what keep the cache current. The test config's hub dials a
+    Lithos that is not there, so it never goes live, and the board reads
+    every subtree on every render rather than trust entries nothing evicts."""
+    fake = _with_epic(TaskFakeLithosClient())
+    reads = _count_subtree_reads(fake)
+
+    with _client(lithos_lens_config_env, fake) as client:
+        client.get("/tasks?status=open&since=2026-04-01")
+        client.get("/tasks?status=open&since=2026-04-01")
+
+    assert reads == ["epic-1", "epic-1"]
+
+
 def test_clicking_an_epic_chip_scopes_the_sections_to_its_descendants(
     lithos_lens_config_env: Path,
 ) -> None:

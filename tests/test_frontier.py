@@ -3025,8 +3025,9 @@ def test_every_open_epic_gets_a_chip_with_the_fan_out_kept_in_batches() -> None:
 def test_a_finished_batch_is_released_before_the_next_is_issued() -> None:
     """The residency half of the fan-out bound: the previous batch's subtrees
     (and the loop variables pointing into them) must be gone before the next
-    batch goes out, or two batches' responses coexist. Reducing each batch in
-    its own frame is what guarantees it."""
+    batch goes out, or two batches' responses coexist. Each response is now
+    reduced to its counts the moment it arrives, so the bound is at most one
+    batch, and in practice tighter."""
     epics = [_epic(f"epic-{n}") for n in range(EPIC_FANOUT_BATCH * 3)]
     ready = _task("r", claims=())
     fake = _FrontierFake(
@@ -3039,7 +3040,7 @@ def test_a_finished_batch_is_released_before_the_next_is_issued() -> None:
 
     assert len(data.epics) == len(epics)
     # Never more than ONE batch of responses alive at any moment.
-    assert fake.max_live_responses == EPIC_FANOUT_BATCH
+    assert 1 <= fake.max_live_responses <= EPIC_FANOUT_BATCH
 
 
 def test_only_the_selected_epic_keeps_its_descendant_ids() -> None:

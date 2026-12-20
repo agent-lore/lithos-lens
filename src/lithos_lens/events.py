@@ -18,6 +18,7 @@ import httpx
 
 from lithos_lens import metrics
 from lithos_lens.config import EventsConfig, LithosConfig
+from lithos_lens.epic_cache import EpicSubtreeCache
 from lithos_lens.errors import EventSubscriberLimit, UnsupportedEventEncoding
 from lithos_lens.graph_cache import GraphCache
 from lithos_lens.knowledge_edges import EDGE_UPSERTED, EdgeTable
@@ -305,6 +306,8 @@ class EventHub:
     #: `AppState`. Optional so a hub can be constructed without one (the
     #: event tests, and fake mode before the graph surfaces exist).
     graph_cache: GraphCache | None = None
+    #: The epic strip's subtree cache, evicted the same way; wired by `AppState`.
+    epic_cache: EpicSubtreeCache | None = None
     #: The knowledge graph's process-wide caches, patched from knowledge
     #: events before each fan-out the same way (K2 D2, D4); wired by
     #: `AppState`, optional for the same reason.
@@ -367,8 +370,13 @@ class EventHub:
         of the five assignment sites had to remember to publish it. This stays
         a single funnel anyway: the status is what `/health` reports, and one
         place to change it is one place to read when it is wrong.
+
+        Leaving `live` flushes the epic cache: nothing evicts it while the
+        stream is down, and the reconnect's `lens.refresh` may be deferred.
         """
         self.status = status
+        if status != "live" and self.epic_cache is not None:
+            self.epic_cache.flush()
 
     def subscribe(
         self, *, maxsize: int = 100, stream: EventStream = "tasks"
@@ -396,7 +404,7 @@ class EventHub:
         self._subscribers.pop(queue, None)
 
     async def publish(self, event: LensEvent) -> None:
-        self._invalidate_graph_cache(event)
+        self._invalidate_task_caches(event)
         self._patch_knowledge_caches(event)
         metrics.events_published().add(1, {"type": metric_event_type(event.type)})
         for queue, stream in list(self._subscribers.items()):
@@ -423,25 +431,31 @@ class EventHub:
         payload = {"reason": "overflow"}
         queue.put_nowait(LensEvent(refresh_id, LENS_REFRESH_EVENT, "", payload))
 
-    def _invalidate_graph_cache(self, event: LensEvent) -> None:
+    def _invalidate_task_caches(self, event: LensEvent) -> None:
         """Evict what this event invalidated, BEFORE browsers hear about it.
 
         Ordering is the whole point of the hook living here rather than in a
         subscriber: every task event makes a tab re-read the board, so a cache
         evicted after the fan-out would answer that re-read from the entry the
         event just invalidated — and hold it for a full TTL, since edge writes
-        emit no event of their own (ROADMAP ledger #1) to correct it.
+        emit no event of their own (ROADMAP ledger #1) to correct it. Which
+        events touch an epic's subtree is the epic cache's own rule.
 
         `lens.refresh` flushes everything: it is published exactly when Lens
         knows it MISSED events, so there are no task ids to evict — they are
         in the events that never arrived.
         """
-        if self.graph_cache is None:
-            return
-        if event.type == LENS_REFRESH_EVENT:
-            self.graph_cache.flush()
-        elif event.task_id:
-            self.graph_cache.evict(event.task_id)
+        refresh = event.type == LENS_REFRESH_EVENT
+        if self.epic_cache is not None:
+            if refresh:
+                self.epic_cache.flush()
+            else:
+                self.epic_cache.apply_task_event(event.type, event.task_id)
+        if self.graph_cache is not None:
+            if refresh:
+                self.graph_cache.flush()
+            elif event.task_id:
+                self.graph_cache.evict(event.task_id)
 
     def _patch_knowledge_caches(self, event: LensEvent) -> None:
         """Patch the knowledge caches BEFORE browsers hear, as above: the
