@@ -65,26 +65,16 @@ Foundation  = ["Config", "Tasks", "TaskGraph", "Knowledge", "Writes", "Logging",
 # findings. Budget changes require an explicit, reviewed edit to this file; lower
 # a threshold after improving the code where that protects a useful gain.
 #
-# What a budget is FOR (operator policy, Dave, 2026-09-20, restated because it
-# keeps being read the other way): a budget is a prompt for a decision, not a
-# limit. Crossing one asks "is this a second responsibility, or the same one
-# grown?" — and either answer is legitimate. A real seam gets an extraction; a
-# change that is the same responsibility grown gets a raise, with a note here
-# saying why. A sound architecture and good code are the priority, and an
-# extraction whose only purpose is a number — one concern split across two
-# modules so a counter stays put — is the wrong answer even when it makes the
-# metric look better. The notes below record raises AND extractions; neither
-# is the default, and no note here forbids the next raise. It only asks that
-# the next one be argued as well as these were.
+# A threshold is a prompt for a decision, not a limit (operator policy):
+# crossing one asks "is this a second responsibility, or the same one grown?"
+# A real seam gets an extraction; the same responsibility grown gets an
+# exception file arguing why. Never split one concern across modules just to
+# move a number.
 #
 # Hold invariants and ceilings with headroom here — never a count pinned at
 # today's value, which every PR that moves it must edit. A new cross-component
 # dependency or a new/worsened over-threshold module is judged against the PR
-# base instead (see [review]); cross_component_edges, modules_over_800_lines and
-# max_module_lines (a stop-loss kept one line above the largest module) left
-# this table with kit 1.7 for that reason. The notes below are their history,
-# kept as the record of why each edge exists and of the standing each
-# over-threshold module was given; argue the next one in its PR, the same way.
+# base instead (see [review]).
 # See [review], [policies], and docs/quality-guide.md.
 [budgets]
 component_cycles       = 0    # no component-level cycles today; keep it that way
@@ -92,434 +82,33 @@ module_cycles          = 0    # no module-level cycles today; keep it that way
 cross_module_private_refs = 0  # no cross-module private reaches today; keep it that way
 tests_private_imports     = 0  # tests use only the public surface; keep it that way
 
-# History of the retired cross_component_edges count (41 when it left).
-# Raised 27 -> 29 for EventSubscriberLimit: Events raises it at the subscriber
-# ceiling and Web catches it to answer 503. Both new edges land on Errors, the
-# graph's only sink node — it imports nothing, so an edge to it adds no
-# reachability and cannot create a cycle; it is the cheapest edge available.
-# The alternative was a sentinel return from `subscribe`, which would have
-# dodged this counter at the cost of `assert ... is not None` in eleven
-# unrelated tests, and left the ceiling enforceable only by a caller that
-# remembers to check.
-# Raised 29 -> 30 for Entrypoint -> Telemetry. OTEL provider setup is
-# process lifecycle, so main.py owns it: uvicorn runs create_app_from_config in
-# the WORKER, and providers installed anywhere else would not be the ones the
-# request path resolves. The alternative was setting telemetry up inside
-# create_app, which would install global providers on every app the test suite
-# builds and make the enabled path a side effect of constructing a router.
-# Telemetry is Foundation, so the edge points down like every other one here.
-# Raised 30 -> 31 for Telemetry -> Logging. The OTLP log-export handler runs no
-# formatter, so MAX_LOGGED_VALUE_CHARS -- applied centrally in JsonFormatter --
-# does not reach it, and an oversized request line would be exported to the
-# collector verbatim. Telemetry therefore imports BoundedRecordFilter from
-# Logging. The alternative was a second copy of the bound inside Telemetry,
-# which would mean two independent definitions of "how long may a logged value
-# be" and a silent divergence the first time one moved. Both components are
-# Foundation, so the edge points sideways within a tier, not upward.
-# Raised 31 -> 33 for the failure-mode metrics: LithosClient -> Telemetry (the
-# MCP call funnel records per-tool outcome, latency and gate queue time) and
-# Events -> Telemetry (the hub counts drops, deliveries and subscribers). Both
-# are the point of the change rather than a side effect of it -- the signals
-# that say WHY Lens is degraded live in those two components, and an
-# instrumentation module they may not import cannot observe them. Telemetry is
-# Foundation, so both edges point down.
-# Raised 33 -> 35 for the T2 dependency-graph layer: Events -> TaskGraph (the
-# hub evicts the per-task edge cache before each fan-out) and State -> TaskGraph
-# (the cache is process-wide, so it is constructed on AppState beside the hub
-# and wired into it there). Both are the point of the change: edge upserts emit
-# no event upstream (ROADMAP ledger #1), so a task event is the ONLY signal that
-# can invalidate an entry, and a cache the hub cannot reach would be corrected
-# only by its TTL. The alternative -- an untyped callback registry on the hub --
-# would dodge this counter while making the one invalidation path in the process
-# unfindable from either end. TaskGraph is Foundation, so both edges point down.
-# Raised 35 -> 38 for T3-W1's operator identity (REQUIREMENTS §5C.5). Three
-# edges, one per reader of the new Writes component, and each is the point of
-# the change rather than a side effect of it:
-#   Web -> Writes      the write route group resolves the identity, runs the
-#                      Origin check and renders the operator page; the chrome's
-#                      identity chip is one template global over the same call.
-#   Config -> Writes   `[writes].default_operator` is "validated at load
-#                      EXACTLY like the cookie" (§5C.5), so the loader asks the
-#                      module that owns the id rule. The alternative is a
-#                      second copy of that rule in Config, which is the defect
-#                      the requirement is written to prevent: the day the two
-#                      copies disagree, a configured default resolves to
-#                      nothing at the first write and no surface can say why.
-#   Writes -> Tasks    the impersonation guard reads an agent's TYPE, so it
-#                      consumes AgentRecord — the record `lithos_agent_list`
-#                      and `lithos_agent_info` already normalize into.
-# Directions: Web -> Writes is Entrypoints -> Foundation, like Web -> Tasks;
-# the other two are sideways INSIDE Foundation, like Telemetry -> Logging.
+# Modules over the 800-line threshold, and why each stays whole for now:
+#   write_funnel.py   the single path a curated write takes; a second funnel
+#                     module would need the record step across a seam that
+#                     cross_module_private_refs = 0 forbids (the audit record
+#                     already lives in write_audit.py)
+#   tasks.py          next seam: the filter vocabulary (parse_filters,
+#                     honored_tags, the ?since= normalizers) into task_filtering.py
+#   graph_layout.py   one layout answer, including the blocking chain the text
+#                     states; the indented parent_child tree is the candidate seam
+#   write_errors.py   how one refusal's copy is built; moving the
+#                     message-segmentation helpers out would split it in two
 #
-# A new component rather than modules bolted onto Tasks, which is "dashboard
-# data loading and normalization": an identity a write is attributed to, its
-# guard against re-typing an agent, and the Origin/`next` rules are a
-# different responsibility, read by three components that do not otherwise
-# share one. Folding them into Tasks would have cost one edge instead of three
-# and made the component's own description false — the cheaper metric, the
-# worse architecture, which this file's policy calls the wrong answer.
-# Raised 38 -> 39 for Knowledge -> Telemetry, on K2 S1 (the knowledge
-# edge-table snapshot). The snapshot is the only place its signals exist: the
-# fetch outcome (ok / refused / failed / stale) is decided inside
-# knowledge_edges.EdgeTable, the patches are applied there, and its age is
-# its own state. So the `lens.knowledge.edge_table` span is opened, the
-# patch counter incremented and the age gauge registered from that module,
-# with the instruments declared in metrics.py like every other — the same
-# argument the failure-mode metrics made for LithosClient and Events. The
-# alternative was a callback seam for a caller to record what the snapshot
-# decided, which would dodge this counter while splitting one fetch's
-# telemetry across two components. Both are Foundation, so the edge points
-# sideways within a tier, like Telemetry -> Logging. The graph reads the
-# snapshot uses were mixed into the client from a new LithosClient module
-# (lithos_graph_reads.py, on the lithos_writes.py precedent), which adds no
-# edge: LithosClient -> Knowledge already exists.
-# Raised 39 -> 40 for State -> Knowledge, on K2 S3 (the /knowledge/graph
-# page). The edge-table snapshot and the note facts cache are each ONE
-# process-wide instance: the graph page, its panels (S5), the note page's
-# contradiction banner (S6) and the hub's knowledge events (S7) must all see
-# the same snapshot and the same facts, and the events patch them. That is
-# exactly why the task graph's GraphCache already lives on AppState ("both
-# halves of its invalidation are process-wide"), so the knowledge caches are
-# constructed there beside it, from config.knowledge. The alternative — a
-# route-module global built at registration — would hide process state in the
-# Web tier, where the hub (Core) could not reach it without an upward import.
-# Core -> Foundation points down, like State -> TaskGraph.
-# Raised 40 -> 41 for Events -> Knowledge, on K2 S7 (knowledge events). The
-# hub patches the edge-table snapshot from each `edge.upserted` and the note
-# facts cache from each `note.*` frame, and expires both on `lens.refresh`,
-# BEFORE it fans the frame out — the ordering the graph cache's eviction
-# already argues (Events -> TaskGraph): the graph page's refresh pill sends
-# the operator to a re-render, which must not draw from what the event just
-# changed. So the hook lives in `EventHub.publish` beside the graph cache's,
-# typed against `EdgeTable` and `NoteFactsCache`, and both caches already
-# name the hub as their caller. The alternative — an untyped callback list
-# on the hub, or a subscriber queue that patches after the fan-out — would
-# dodge this counter while making the cache's one live-update path
-# unfindable from either end, or racing the very re-render it feeds. Core ->
-# Foundation points down, like Events -> TaskGraph. The new
-# `/knowledge/events` route and the stream body it shares with
-# `/tasks/events` (event_streams.py, Web) add no edge: Web -> Events and
-# Web -> Errors already exist.
-# Its last inline note: +1 fake-mode event hub (fake_lithos -> events); +1 Web -> TaskGraph (frontier dashboard assembly); +1 Web -> Events (fake-mode publish seam constructs LensEvent); +2 refusal exception (events -> errors, web -> errors); +1 Entrypoint -> Telemetry (process-lifecycle OTEL setup); +1 Telemetry -> Logging (shared log-size bound); +2 failure-mode metrics (lithos_client -> telemetry, events -> telemetry); +1 edge-table snapshot telemetry (knowledge -> telemetry); +1 State -> Knowledge (the process-wide knowledge graph caches); +1 Events -> Knowledge (the hub patches the knowledge caches before fan-out); direction: down
-#
-# History of the retired modules_over_800_lines count (4 when it left) and
-# max_module_lines stop-loss (880 when it left, over write_funnel.py at 879).
-# The god-module exception is RETIRED. lithos_client was the one module the
-# repo let past the 800-line ceiling, and three consecutive raises
-# (800 -> 830 -> 815 -> 895) each bought transport hardening: the tools/list
-# probe, then the per-call deadline, the process-wide call gate, and the
-# decoder's notes — that a whole-response size ceiling was considered and
-# REJECTED (an input-domain restriction dressed as a bound, which would answer
-# a runaway edge list with "blockers unavailable"), and that the parse holds
-# the GIL, an accepted residual a thread pool was found not to fix.
-#
-# Task 8b8a5888 has now DISCHARGED that debt: mcp_transport.py took the session
-# worker, the reconnect/backoff, both call bounds and the result decoding, and
-# lithos_client is 675 — the typed method surface over it. web.py briefly held
-# a second slot (granted against 538e2f3d, discharged by request_filters.py).
-#
-# So the count goes to 0 and the allowance is handed back in the same change:
-# max_module_lines now rests ON the god-module threshold rather than above the
-# largest module, because with no exception left there is one uniform ceiling
-# and no reason to sit anywhere else. Today's largest is knowledge.py at 781.
-# A future exception must be argued from here, not from an inherited 895.
-#
-# Argued here (lens #85, 2026-09-13): frontier.py — the frontier/dashboard
-# assembly — is 785 on the T2b branch and 800 on main after #84; composed it is
-# 817. Each PR fit alone; together they do not, and the composition was found
-# by loom's trial merge, not by either author. The operator's decision is to
-# hold the count at ONE and lift the stop-loss to 850 rather than force an
-# extraction whose only purpose is the number: the fallback-attention block
-# (#85) and the skew-retry gating (#84) are both frontier assembly, and moving
-# either into frontier_fallback.py to satisfy a ceiling would split one
-# responsibility across two modules — a worse architecture for a better
-# metric. The ceiling is a budget, not an absolute. Discharge it when frontier
-# assembly grows a real second responsibility worth its own module.
-#
-# Revisited (task 0976cf72, 2026-09-14): the epic-strip scoping fix took
-# frontier.py from 817 to 850 — ON the stop-loss, no headroom left. The change
-# is +33 lines of assembly, not a second responsibility: the strip is derived
-# from the same filter predicate and generation as the sections, which is the
-# reason it has to be built HERE, and an extraction would again split one
-# responsibility to satisfy a number. So the allowance stands at 850 and is
-# NOT raised. It is also now spent: the next change that grows frontier.py has
-# no room and must discharge the exception by extraction rather than argue the
-# stop-loss up a fourth time.
-#
-# Raised 1 -> 2 for graph_layout.py (830), which crossed 800 from 799 carrying
-# `BlockingChain.members` — the ACTIVE projection's condensation, which the
-# chain walks and which NOTHING else in the render states (a node's cycle is
-# the all-edge one the picture is drawn from, and the two legitimately
-# differ). Without it the canvas traces a chain the text does not state
-# (round-9 correctness f-001). It is +33 lines on the answer this module
-# already computes, not a second responsibility. The extraction on offer —
-# lifting the `parent_child` forest out — would need `_sort_key` and
-# `_dedupe_edges` across the new seam, and cross_module_private_refs is
-# budgeted at 0: satisfying this counter would cost either a wider public
-# surface or a duplicated helper. So the count goes to 2 and graph_layout has
-# the same standing as frontier.py: the next change that grows it must
-# discharge the exception by extraction rather than argue this up again.
-#
-# Raised 2 -> 3 for tasks.py (829), which sat EXACTLY on the threshold at 800
-# and so had no room for the T2 UX pass's ``created_since`` filter (§5.4) —
-# +29 lines: one field, its parse, and the normalizer that gives the created
-# window the same date syntax and the same tolerance of unreadable input the
-# resolved window has. It is one more term in the filter vocabulary this module
-# already defines (``TaskFilters`` / ``parse_filters``), not a second
-# responsibility: the predicate that applies it lives in task_filtering.py and
-# the URL that carries it in request_filters.py, which are the two seams
-# already cut out of this module for exactly that reason.
-#
-# The extraction on offer — lifting the filter vocabulary (``parse_filters``,
-# ``honored_tags``, the ``?since=`` normalizers and their key constants) into
-# task_filtering.py — is a real seam and probably the right next move for
-# tasks.py, but it rewrites the import surface of web.py, request_filters.py
-# and the tests for a change that adds a query parameter. Deferred as its own
-# task rather than smuggled in here. tasks.py now has the same standing as the
-# other two: the next change that grows it must discharge the exception by
-# that extraction rather than argue this up again.
-#
-# Revisited (task "Tag filter: autocomplete from the snapshot's tag union",
-# 2026-09-20): the Tag datalist needed two lines of wiring in frontier.py,
-# which at 850 had none — the case this file said must be answered by
-# extraction rather than by a fourth raise. It was. The seam is a real one and
-# it is NOT the one that was on offer before: the filter bar's three option
-# universes (Project, Tag, Agent) are the only thing in load_dashboard built
-# from the load's UNFILTERED rows, which is the exact inverse of the rest of
-# the function — sections, counters, strip and gates all derive from the
-# filtered set. That invariant ("what you can switch TO must not be collapsed
-# by what you have switched to") was already restated in three docstrings; it
-# now has one home, lithos_lens.filter_options, which owns the deduped loaded
-# row set, the project data-quality pass over it, and the composition of the
-# three builders (which stay with their vocabularies, in Tasks). frontier.py
-# makes one call and is 844.
-#
-# So the stop-loss is NOT raised here, because a real seam existed. The
-# exception is not discharged either — 844 is still over the 800 threshold —
-# so the next change that grows frontier.py answers the same question again:
-# a real seam if there is one, a reasoned raise if there is not. Six lines of
-# headroom is a fact, not an instruction; see the policy at the top of this
-# section.
-#
-# Revisited (task ac1380c1, 2026-09-20): the project quick-switch strip needed
-# a builder and a Dashboard field in frontier.py, which at 844 had room for
-# neither. The question was answered on the code, and the answer was a seam —
-# the one the epic-strip note (0976cf72) named without taking: that note's own
-# defence of building the strip in frontier.py — "it is derived from the same
-# filter predicate and the same generation as the sections" — applies WORD FOR
-# WORD to this second strip, and an argument that covers two strips identically
-# is the description of a responsibility, not of an assembly detail.
-# lithos_lens.board_strips now owns it: both strips of one generation, the epic
-# scope the first resolves and the second is counted under, and the rule they
-# share (a chip must lead to a board with rows on it). The generation discipline
-# is not weakened by the move — it is made explicit, since the reads are passed
-# in at the two points the assembly adopts a generation instead of being closed
-# over as locals the skew retry rebinds. frontier.py keeps the join, the
-# sections, the counters and the degraded-mode policy, and is 843.
-#
-# So the stop-loss is again not raised, because again a real seam existed — not
-# because one had to be found. 843 is still over the 800 threshold, so the
-# exception stands, and the next change that grows frontier.py asks the same
-# question with the same two legitimate answers.
-#
-# Revisited (task "Show each task's short id beside its title", 2026-09-21):
-# tasks.py reached 846 — +17 for the `short_id` filter and the constant behind
-# it — leaving four lines of headroom, and the note recorded that the NEXT
-# change growing tasks.py would discharge the exception by the filter-
-# vocabulary extraction rather than arguing the ceiling up.
-#
-# That change is this one (round 2 of the same task): `BlockerChip` gained a
-# `titled` field, so a blocked row's chip can state the short id of the task it
-# names, and tasks.py crossed at 852. The pre-committed answer was taken, not
-# revisited: template_vocabulary.py now holds `short_id`/`SHORT_ID_CHARS`,
-# `format_display_date` and `format_tag` — the three filters `web.py` registers
-# — and tasks.py is back under the ceiling. That IS the seam the note named:
-# "how is a value spelled for a reader" is a different question from "what is a
-# task", and it was already answerable in one file. The alternative was raising
-# the stop-loss for a four-line dataclass field, which this file's own policy
-# calls the weaker of the two legitimate answers when a real seam exists.
-#
-# No budget moves. The count stays 3 — one module left the >800 set and none
-# joined it (template_vocabulary.py is ~55 lines) — and the stop-loss stays
-# 850, now with frontier.py (843) as the module nearest it.
-#
-# Round 3 of the same task: `AttentionReason` gained the two fields that carry
-# a named predecessor's identity to the template as an ID (+22 net), putting
-# tasks.py at 845. Still no budget moves, and no second extraction either — the
-# rationale for those fields was written out twice, here and in
-# `attention._blocker_name`, so the duplicate prose went instead. Splitting a
-# module again to absorb four lines of docstring is the answer this file's
-# policy names as the wrong one.
-#
-# Raised 3 -> 4 for config.py (813), on the task "Task descriptions render as
-# Markdown everywhere". config.py has sat AT the ceiling by construction since
-# the schema split — config_schema.py's own docstring records why ("config.py
-# sat at the guardrail's 800-line stop-loss, and every new operator knob adds
-# to both halves") — and it was 799. `[tasks].description_preview_chars` costs
-# it 14: the knob, its env override, and the floor map that lets ONE [tasks]
-# knob be legitimately 0 (the documented "never truncate") without lowering the
-# >= 1 floor the other eight need.
-#
-# That is the same responsibility grown, not a second one: this module parses
-# the file and applies the environment over it, and this is one more value of
-# each. The extraction on offer — lifting the env-override pass
-# (`_apply_env_overrides`, `_parse_env_int`, `_parse_env_str_list`) into a
-# `config_env.py` — is a real seam and probably the right next move: it is the
-# highest-complexity function in the repo (33) and the one the docs<->code env
-# guardrail scans by AST. But it moves ~230 lines and rewrites that guardrail's
-# entry point for a change that adds a config knob, which is the shape this
-# file called "smuggled in" when tasks.py was in the same position (829).
-# Deferred as its own task, on the same terms tasks.py got: config.py now has
-# that standing, and the NEXT change that grows it discharges the exception by
-# that extraction rather than arguing this up a second time.
-#
-# web.py is deliberately NOT here. It needed the same feature's template-
-# environment wiring and had 7 lines of room; the registration was made to fit
-# by giving the surfaces ONE global (what a description shows AND how it is
-# rendered) instead of a filter/global pair — a smaller public surface, so the
-# ceiling bought something rather than being paid off with a raise. It is at
-# exactly 800.
-#
-# T3-W1 (2026-10-03) DISCHARGED config.py's exception, on the terms the note
-# above set. The `[lithos-lens.writes]` knobs — `default_operator` with the
-# id validation §5C.5 requires at load, and `confirm_cancel` — cost config.py
-# ~70 lines, and at 813 it had 37. The pre-committed answer was taken rather
-# than revisited: `config_env.py` now holds the environment-override pass
-# (`apply_env_overrides` and its three value parsers), and config.py is 606.
-#
-# That is the seam the note named, and it is a real one: config.py answers
-# "what does this FILE say", one function per [lithos-lens.*] table over a
-# parsed TOML dict; config_env.py answers "what does the ENVIRONMENT say over
-# it", one pass over an already-valid LithosLensConfig. It was also the
-# highest-complexity function in the repo and the one the docs<->code env
-# guardrail scans by AST — `tests/test_config_env_prefix.py` now scans BOTH
-# halves, so an override added to either file stays visible to it.
-#
-# web.py JOINED the >800 set in the same change, at 830 from exactly 800: the
-# write route group's registration (ordered before `/tasks/{task_id}`, which
-# is the whole point) and the reserved-segment refusal that keeps
-# `/tasks/new` from ever being routed as a task id. That is this module's one
-# responsibility grown — it is the app factory, and this is one more route
-# group plus one route's guard — not a second one appearing. No budget moves
-# for it: the count stays 4 because config.py left the set as web.py joined
-# it, and the stop-loss stays 850 with tasks.py (849) nearest it. web.py now
-# carries the same standing the others do: the next change that grows it
-# answers the question again, with a real seam if there is one.
-#
-# Raised 4 -> 5 for write_errors.py (825), on T3-W4. The write funnel refuses
-# some writes ITSELF before Lithos sees them — a stale `expected_status`, a
-# form naming no status, a task the action does not apply to, an identity the
-# registry will not write under — and those refusals must read exactly like
-# Lithos's own: same claim ("Nothing was changed."), same pages, same notice.
-# Clarification 7 (Dave, 2026-10-04) puts the builder for them in
-# write_errors, as a PUBLIC function, because the table's row builders are
-# private and `cross_module_private_refs = 0` forbids the funnel reaching
-# them. That is the module's one responsibility grown — "a write that did not
-# apply, as copy and a status" — by one more source of such writes, not a
-# second responsibility. The extraction on offer (the message-segmentation
-# helpers, ~70 lines) would split how one refusal's copy is built across two
-# modules for a counter, which this file's policy calls the wrong answer. The
-# stop-loss does not move: 825 is under 850, and tasks.py (849) stays nearest.
-#
-# Raised 5 -> 6, and the stop-loss 850 -> 875, for write_funnel.py (871), on
-# T3-W7. Create has no task to pre-check, so it enters the funnel through a
-# second, task-less door, `submit_create` — and the clarifications that settle
-# the slice (D1, Dave, 2026-10-05) put that door IN the funnel on purpose: the
-# Origin check, the operator and register-once, the one audit line, span and
-# counter, and the receipt are the funnel's guarantees only because nothing
-# reaches Lithos around them, and a create path in another module would be
-# exactly the "second path to Lithos for writes" D4 exists to prevent. It is
-# the module's one responsibility — "the single path a curated write takes"
-# — grown by its first write that does not act on an existing task, not a
-# second responsibility. The extraction on offer (a `create_funnel.py` beside
-# it) would need the funnel's ledger and record step across the seam, and
-# `cross_module_private_refs = 0` forbids that: it would cost either a wider
-# public surface for plumbing no route should touch, or a duplicated record
-# step — two definitions of the audit line, the defect that budget protects.
-# What COULD be shared was: the registration refusal both doors give is now
-# one helper rather than two copies. The form model and the de-duplication
-# coordinator went to their own Writes modules (create_form.py,
-# create_coordinator.py), and the routes to create_routes.py, so the funnel
-# holds only the steps themselves. The stop-loss moves just past the new
-# largest module, as its definition says it should; it is fully spent again.
-#
-# Raised 875 -> 880 for write_funnel.py (880), on T3-W8 (add a dependency).
-# The edge action must refuse BEFORE its call when its fresh edge read fails
-# — an upsert then could replace the metadata of an edge Lens could not see —
-# and the funnel classified anything `perform` raised as the write's own
-# failure. The clarifications that settle the slice (D3, recheck against W7,
-# Dave, 2026-10-05) ask for "the smallest funnel hook that lets `perform`
-# return a refusal", in this module, and name this raise as the way to pay
-# for it. It is: `perform` may answer a WriteProblem, which the funnel
-# answers as is (+2), and the action's facts ride on WriteDone / WriteReceipt
-# as fields the way W6's CancelFacts do, the `already_exists` fact reaching
-# the span and the audit line (+4); the rest is `perform`'s widened type,
-# one import and the docstrings saying so. The
-# same responsibility — "the single path a curated write takes" — grown by
-# the first action that may decline its own call, not a second one; the
-# routes, the sentence model and the fresh read live in edge_routes.py and
-# relation_sentences.py. No extraction was on offer that would not move the
-# record step across a seam `cross_module_private_refs = 0` forbids. The
-# count stays 6; the stop-loss is fully spent again.
-#
-# Revisited (task "Tasks dashboard: under a scope filter, show the gates that
-# in-scope tasks wait on", 2026-10-10): frontier.py grew 843 -> 863. The seam
-# was taken first: the rule itself — which open gates a scoped board shows,
-# the waiter map behind it and its degraded edge reads — is a new module,
-# lithos_lens.gate_scope, and the project strip's share lives in board_strips.
-# What stays here (+20 net) is wiring the assembly owns by this file's own
-# definition: one call at the point the generation settles, feeding the scoped
-# set to Needs attention, the Gates section and the strip, with the two
-# flag_attention calls folded into one. No budget moves; the count stays 6
-# and frontier.py is now 17 lines under the 880 stop-loss.
-#
-# Revisited (task 39b8a91c, 2026-11-04, the fleet audit's "make dashboard read
-# generations explicit"): frontier.py went 863 -> 788. The seam this file's
-# own notes kept naming — "the reads are passed in at the two points the
-# assembly adopts a generation instead of being closed over as locals the
-# skew retry rebinds" (ac1380c1) — is now a module: lithos_lens.frontier_reads
-# owns ReadGeneration (the five related reads of one issue, raw, with the
-# views the join reads off it) and ReadGeneration.adopt, the one place a
-# retry is accepted whole or refused with its warning. load_dashboard keeps
-# the join, the sections, the counters and the degraded-mode policy, and
-# rebinds ONE name (the generation) where it rebound six. frontier_fallback
-# lost resolve_frontier (a view the generation now is) and is 47 lines. No
-# budget moves beyond the count: frontier.py is under the 800 threshold
-# again, so the standing its notes gave it is discharged, and the count goes
-# 5 -> 4 with it. The stop-loss stays 880.
-#
-# Lowered 6 -> 5 on K2 S7: web.py LEFT the >800 set (832 -> 779). The
-# `/tasks/events` stream body moved to event_streams.py so `/knowledge/events`
-# could share it rather than copy it — a real seam (one browser-stream body,
-# two routes in two modules), taken for that reason and not for the number.
-# The gain is locked in here, as this section asks.
-#
-# Revisited on K2 S8 (expand a note in place, D16): knowledge_graph.py (741),
-# knowledge_graph_view.py (776) and knowledge_graph_routes.py (712) all grow,
-# and the first two would have crossed 800 (to ~860 and ~820). Three seams
-# were taken, each for its own reason rather than the count. The expansion
-# pass is a new module, knowledge_graph_expansion — its records, the ordered
-# walk, eligibility and the collapse rule — pure over `edges_of` and a
-# `shows` predicate, so the view module can carry its records without a
-# cycle. knowledge_graph_typed takes the typed half knowledge_graph.py
-# already set apart under its own header and record (KnowledgeTypedGraph):
-# the pure, snapshot-only assembly that runs before any read, which D16
-# extends by the expansion stage, from the read-orchestrating half (layers,
-# read order, the view model build, the two orchestrators).
-# knowledge_graph_panels takes the S5 panels (D10), which only read the view
-# model and gain D16's panel actions here. No budget moves; the count stays 5.
-# Later in S8 the routes module reached 803 (the pin/edge distinction its
-# held views need). The scope picker went to knowledge_graph_picker: the
-# picker mode's own model and snapshot read, which the knowledge landing
-# already imported from this route module for its browse link — a Knowledge
-# model two Web modules share, not routing. Still no budget moves.
-#
-# K4 (relevance feedback) routes a NOTE write through the funnel (`NoteWrite`,
-# `WriteFunnel._attempt_note`) without raising the stop-loss: the audit record
-# (`WriteLedger`, `record_attempt`, `AUDIT_EVENT`) moved to write_audit.py —
-# what an attempt RECORDS, independent of the steps deciding its outcome — and
-# write_funnel.py is 879 with the note path in it.
-# Their last inline notes: modules_over_800_lines — write_funnel.py (879), tasks.py (854), graph_layout.py (830), write_errors.py (825); 5->4 on 39b8a91c: frontier.py LEFT the set (863 -> 788), gain locked in here as this section asks. max_module_lines — stop-loss over those exceptions, fully spent; the threshold stays 800
+# Cross-component dependencies that look avoidable but are deliberate:
+#   * -> Errors              Errors imports nothing, so an edge to it adds no
+#                            reachability and cannot form a cycle
+#   Entrypoint -> Telemetry  OTEL providers are process lifecycle: main.py
+#                            installs them in the uvicorn worker, not create_app
+#   Telemetry -> Logging     the OTLP log handler reuses the one log-size bound
+#                            rather than a second copy of it
+#   LithosClient, Events, Knowledge -> Telemetry
+#                            each records the signals only it can see
+#   Events, State -> TaskGraph, Knowledge
+#                            the caches are process-wide (built on AppState) and
+#                            the hub patches them BEFORE fan-out; a callback
+#                            registry would hide the one invalidation path
+#   Config -> Writes         the default operator is validated by the id rule
+#                            itself, never by a copy of it
 
 # Domain class diagram: the task/event/health frozen dataclasses. The config
 # (settings) dataclasses are configuration, not domain entities, so excluded.
