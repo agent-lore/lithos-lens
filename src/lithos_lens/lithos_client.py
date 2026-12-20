@@ -261,21 +261,11 @@ class LithosClient(LithosWriteMethods, LithosGraphReadMethods):
         return "ok" if status == "ok" else "degraded"
 
     async def register_agent(self) -> bool:
-        """Attempt Lens startup registration via the shared MCP session."""
-
-        try:
-            await self._call_tool(
-                "lithos_agent_register",
-                {
-                    "id": self._config.agent_id,
-                    "name": "Lithos Lens",
-                    "type": "web-ui",
-                },
-            )
-        except Exception:
-            logger.info("lithos agent registration failed", exc_info=True)
-            return False
-        return True
+        """Lens's own startup registration (the canonical request shape),
+        judged by :meth:`_acknowledged_registration`."""
+        return await self._acknowledged_registration(
+            {"id": self._config.agent_id, "name": "Lithos Lens", "type": "web-ui"}
+        )
 
     async def list_tasks(
         self,
@@ -514,30 +504,41 @@ class LithosClient(LithosWriteMethods, LithosGraphReadMethods):
         both, and the agent pickers and the Planning View's human definition
         read the type.
 
-        Returns whether the registration landed — and "landed" means Lithos
-        ACKNOWLEDGED it: the vendored response's ``success`` is ``true``
-        (``created`` is not read; ``false`` there is the ordinary
-        already-registered case after a restart). Unlike
-        :meth:`register_agent`'s best-effort startup call, anything short of
-        that acknowledgement is a failure — an error envelope, ``success:
-        false``, an empty or unrelated body — because the caller remembers the
-        identity as registered on ``True`` and never asks again, and a refused
-        registration must refuse the WRITE behind it
-        (``operator.REFUSAL_REGISTRATION_FAILED``).
+        Returns whether Lithos acknowledged it
+        (:meth:`_acknowledged_registration`). That matters more here than at
+        startup: the caller remembers the identity as registered on ``True``
+        and never asks again, and a refused registration must refuse the WRITE
+        behind it (``operator.REFUSAL_REGISTRATION_FAILED``).
         """
+        return await self._acknowledged_registration(
+            {"id": operator_id, "type": "human"}
+        )
+
+    async def _acknowledged_registration(self, arguments: dict[str, Any]) -> bool:
+        """One ``lithos_agent_register`` call: True only when Lithos ACKNOWLEDGED it.
+
+        Acknowledged means the vendored response's ``success`` is ``true``
+        (``created`` is not read; ``false`` there is the ordinary
+        already-registered case after a restart). Anything else is a failure:
+        an error envelope (``invalid_agent_id`` and ``agent_id_case_mismatch``
+        arrive that way, not as exceptions), ``success: false``, an empty or
+        unrelated body, or no answer at all.
+        """
+        agent_id = arguments["id"]
         try:
-            payload = await self._call_tool(
-                "lithos_agent_register",
-                {"id": operator_id, "type": "human"},
-            )
+            payload = await self._call_tool("lithos_agent_register", arguments)
             raise_for_error(payload)
         except Exception:
-            logger.info("lithos operator registration failed", exc_info=True)
+            logger.info(
+                "lithos agent registration failed",
+                extra={"agent_id": agent_id},
+                exc_info=True,
+            )
             return False
         if payload.get("success") is not True:
             logger.info(
-                "lithos operator registration was not acknowledged",
-                extra={"operator": operator_id},
+                "lithos agent registration was not acknowledged",
+                extra={"agent_id": agent_id},
             )
             return False
         return True

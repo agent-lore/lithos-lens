@@ -1199,6 +1199,43 @@ def test_register_operator_sends_the_vendored_human_variant_request() -> None:
     assert result is True
 
 
+def _register_refusals() -> list[dict[str, Any]]:
+    return load_contract("lithos_agent_register")["responses"]["errors"]
+
+
+@pytest.mark.parametrize(
+    "envelope", _register_refusals(), ids=lambda envelope: envelope["code"]
+)
+@pytest.mark.parametrize("call", ["register_agent", "register_operator"])
+def test_a_refused_registration_reports_failure(
+    envelope: dict[str, Any], call: str
+) -> None:
+    """Lithos refuses a registration with an error ENVELOPE, not an exception
+    (``invalid_agent_id``, ``agent_id_case_mismatch``). Both registration
+    calls must read it as a failure: the startup one so it is not logged as
+    done, the operator one so the write behind it is refused, and the
+    contract suite's own registration so it fails before its writes do."""
+    result, _ = _run(
+        envelope,
+        lambda c: (
+            c.register_agent()
+            if call == "register_agent"
+            else c.register_operator("dave")
+        ),
+    )
+    assert result is False
+
+
+def test_an_already_registered_service_agent_still_reports_success() -> None:
+    """``created: false`` is the ordinary answer after a restart."""
+    contract = load_contract("lithos_agent_register")
+    result, _ = _run(
+        contract["responses"]["variants"]["already_registered"],
+        lambda c: c.register_agent(),
+    )
+    assert result is True
+
+
 def test_an_already_registered_operator_still_reports_success() -> None:
     """Registering an id that exists is the ordinary case after a restart (the
     in-memory ledger is gone, the upstream row is not): the vendored
