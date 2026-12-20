@@ -56,8 +56,14 @@ class AppState:
         self.graph_cache = GraphCache(ttl_s=config.graph.cache_ttl_s)
         self.events.graph_cache = self.graph_cache
         # The epic strip's per-epic subtree cache, here for the same reason:
-        # one per process, shared by every board, evicted by the same hub.
-        self.epic_cache = EpicSubtreeCache(ttl_s=config.tasks.epic_cache_ttl_s)
+        # one per process, shared by every board, evicted by the same hub. It
+        # serves and stores only while that hub is live, since nothing else
+        # keeps its entries current.
+        events = self.events
+        self.epic_cache = EpicSubtreeCache(
+            ttl_s=config.tasks.epic_cache_ttl_s,
+            is_live=lambda: events.status == "live",
+        )
         self.events.epic_cache = self.epic_cache
         # The knowledge graph's two caches (K2 D2, D4), here beside the task
         # graph's for the same reason: each is one process-wide instance —
@@ -93,16 +99,6 @@ class AppState:
             self.lithos_client.events = self.events
         self.health = HealthSnapshot(llm="disabled" if not config.llm.enabled else "ok")
         self._last_health_probe_at = 0.0
-
-    @property
-    def live_epic_cache(self) -> EpicSubtreeCache | None:
-        """The epic cache, but only while the event stream that evicts it is live.
-
-        Events are what keep its entries current. With events disabled, or the
-        upstream stream down, nothing would evict them, so the board reads every
-        subtree instead, as it did before the cache existed.
-        """
-        return self.epic_cache if self.events.status == "live" else None
 
     async def startup(self) -> None:
         await self.lithos_client.startup()

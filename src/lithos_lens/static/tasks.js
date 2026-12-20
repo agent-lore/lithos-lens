@@ -1168,6 +1168,10 @@
     if (streamStarted && !streamIsOpen()) connect();
     if (refreshOwed) {
       refreshOwed = false;
+      // The owed refresh reads the board now, so a reconcile still pending
+      // from an event that arrived while hidden would only read it again.
+      window.clearTimeout(reconcileTimer);
+      reconcileTimer = null;
       refreshFragments();
     }
   });

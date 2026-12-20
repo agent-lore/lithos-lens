@@ -94,12 +94,65 @@ def test_an_entry_is_read_again_once_its_ttl_has_passed() -> None:
 
 
 def test_a_ttl_of_zero_turns_the_cache_off() -> None:
+    """Off means off: overlapping reads are not shared either, and nothing is
+    kept, so an operator opting out holds no descendant ids at all."""
     cache = EpicSubtreeCache(ttl_s=0)
     reads = _Reads({"e1": _subtree("a")})
 
-    _read_all(cache, reads, "e1", "e1", "e1")
+    async def overlapping() -> None:
+        await asyncio.gather(cache.subtree("e1", reads), cache.subtree("e1", reads))
 
-    assert reads.calls["e1"] == 3
+    _read_all(cache, reads, "e1", "e1")
+    asyncio.run(overlapping())
+
+    assert reads.calls["e1"] == 4
+    assert cache.size == 0
+
+
+class _Live:
+    """The hub's liveness, switched by hand."""
+
+    def __init__(self) -> None:
+        self.live = True
+
+    def __call__(self) -> bool:
+        return self.live
+
+
+def test_nothing_is_served_or_kept_while_the_stream_is_down() -> None:
+    live = _Live()
+    cache = EpicSubtreeCache(is_live=live)
+    reads = _Reads({"e1": _subtree("a"), "e2": _subtree("b")})
+    _read_all(cache, reads, "e1")
+
+    live.live = False
+    _read_all(cache, reads, "e1", "e2", "e2")
+
+    assert reads.calls == Counter({"e1": 2, "e2": 2})
+    assert cache.get("e2") is None
+
+
+def test_a_read_that_finishes_after_the_stream_drops_is_not_kept() -> None:
+    """A render already under way when the hub disconnects: its read started
+    while live, but nothing may evict what it would store, so it is not kept
+    (PR #157 review, item 2)."""
+    live = _Live()
+    cache = EpicSubtreeCache(is_live=live)
+    release = asyncio.Event()
+
+    async def read(epic_id: str) -> EpicSubtree:
+        await release.wait()
+        return _subtree("a")
+
+    async def go() -> EpicSubtree:
+        pending = asyncio.create_task(cache.subtree("e1", read))
+        await asyncio.sleep(0)
+        live.live = False
+        release.set()
+        return await pending
+
+    assert asyncio.run(go()) == _subtree("a")
+    assert cache.size == 0
 
 
 def test_an_event_on_a_descendant_drops_only_the_epics_it_is_under() -> None:

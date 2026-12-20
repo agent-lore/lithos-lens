@@ -11,14 +11,18 @@ to (:class:`EpicSubtree`) rather than the task records themselves.
 - **TTL** (``[tasks].epic_cache_ttl_s``, 600 s) on a monotonic clock. It is
   the only bound on one kind of change: re-parenting a task with
   ``lithos_task_edge_upsert`` emits no event (ROADMAP ledger gap #1). 0 turns
-  the cache off, since an entry expires the moment it is stored.
+  the cache off: every read goes upstream, and nothing is shared or kept.
 - **Event eviction**, applied by the ``EventHub`` BEFORE an event reaches the
   browsers, so the reconcile that event causes reads the new subtree.
   :meth:`EpicSubtreeCache.apply_task_event` holds the rule: only events that
   can change counts or membership evict, and ``task.created`` flushes because
-  its payload names no parent. Because events are what keep entries current,
-  the dashboard reads through the cache only while the hub is live, and the
-  hub flushes it whenever it stops being live.
+  its payload names no parent.
+- **Live only.** Events are what keep entries current, so while the hub's
+  stream is not live (``is_live``, checked on every read and every store) the
+  cache neither serves nor keeps anything: a render already under way when
+  the stream drops reads the rest of its subtrees upstream. The hub also
+  flushes the cache when it leaves ``live``, so nothing from before an outage
+  outlives it.
 - **Single-flight per generation.** Concurrent renders (several tabs reconciling
   the same event) share one read. Any eviction starts a new generation: a read
   already in flight still answers its own waiters, but it is neither joined by
@@ -88,6 +92,14 @@ SubtreeFetch = Callable[[str], Awaitable[EpicSubtree]]
 #: cannot stretch an entry past its TTL.
 Ticks = Callable[[], float]
 
+#: Whether the event stream that evicts entries is live. ``AppState`` binds it
+#: to the hub's status.
+LiveCheck = Callable[[], bool]
+
+
+def _always_live() -> bool:
+    return True
+
 
 @dataclass(frozen=True)
 class _Entry:
@@ -114,10 +126,12 @@ class EpicSubtreeCache:
         ttl_s: float = DEFAULT_EPIC_CACHE_TTL_S,
         ticks: Ticks = time.monotonic,
         max_entries: int = MAX_EPIC_CACHE_ENTRIES,
+        is_live: LiveCheck = _always_live,
     ) -> None:
         self._ttl_s = ttl_s
         self._ticks = ticks
         self._max_entries = max_entries
+        self._is_live = is_live
         # Insertion order is recency order: a hit re-inserts its key.
         self._entries: dict[str, _Entry] = {}
         # The newest read of each epic. One that an eviction overtook stays
@@ -149,8 +163,11 @@ class EpicSubtreeCache:
         """The epic's subtree, from the cache or from one shared read.
 
         Raises whatever ``fetch`` raises, to every reader waiting on it, and
-        stores nothing.
+        stores nothing. With the cache off (TTL 0) or the stream not live, the
+        read is simply ``fetch``: not served, shared or kept.
         """
+        if self._ttl_s <= 0 or not self._is_live():
+            return await fetch(epic_id)
         cached = self.get(epic_id)
         if cached is not None:
             self.hits += 1
@@ -177,7 +194,7 @@ class EpicSubtreeCache:
     ) -> EpicSubtree:
         try:
             subtree = await fetch(epic_id)
-            if generation == self._generation:
+            if generation == self._generation and self._is_live():
                 self._store(epic_id, subtree)
             return subtree
         finally:

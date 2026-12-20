@@ -2243,10 +2243,12 @@ its payload (`{task_id, title, updated_at}`) does not name the new task's
 parent. `lens.refresh` flushes it too. Claims, releases and findings change no
 rollup and evict nothing. A child moved by an edge upsert emits no event, so
 the TTL is what bounds that change.
-The dashboard reads through the cache only while the hub is `live`
-(`AppState.live_epic_cache`), and the hub flushes it whenever it leaves
-`live`: with nothing to evict them, entries would otherwise outlive the
-outage, and the reconnect's `lens.refresh` may be deferred.
+The cache serves and stores only while the hub is `live`, checked on every
+read and every store, so a render already under way when the stream drops
+reads the rest of its subtrees upstream. The hub also flushes it whenever it
+leaves `live`: with nothing to evict them, entries would otherwise outlive the
+outage, and the reconnect's `lens.refresh` may be deferred. A TTL of 0 bypasses
+the cache entirely.
 
 On reconnect Lens sends `Last-Event-ID` so Lithos replays its ring buffer from
 the last received event, and broadcasts one synthetic `lens.refresh` to browser

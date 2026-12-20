@@ -268,3 +268,12 @@ def test_a_render_queued_behind_one_in_flight_waits_if_the_tab_is_hidden() -> No
 
     assert hidden["refreshes"] == 1
     assert shown["refreshes"] == 2
+
+
+def test_paying_the_owed_refresh_supersedes_a_pending_reconcile() -> None:
+    """An event arrives while hidden and its debounced reconcile is still
+    pending when the tab is shown. The owed refresh reads the board, so the
+    pending one must not read it a second time (PR #157 review, item 1)."""
+    result = _run("open", "hide", "event", "timers", "event", "show", "timers")
+
+    assert result["refreshes"] == 1
