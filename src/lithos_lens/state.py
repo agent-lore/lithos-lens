@@ -8,6 +8,7 @@ from time import monotonic
 from typing import Literal
 
 from lithos_lens.config import LithosLensConfig
+from lithos_lens.epic_cache import EpicSubtreeCache
 from lithos_lens.events import EventHub, EventStatus
 from lithos_lens.fake_lithos import FakeLithosClient
 from lithos_lens.graph_cache import GraphCache, graph_fanout_gate
@@ -54,6 +55,16 @@ class AppState:
         # FakeEventHub) gets the same treatment as the real one.
         self.graph_cache = GraphCache(ttl_s=config.graph.cache_ttl_s)
         self.events.graph_cache = self.graph_cache
+        # The epic strip's per-epic subtree cache, here for the same reason:
+        # one per process, shared by every board, evicted by the same hub. It
+        # serves and stores only while that hub is live, since nothing else
+        # keeps its entries current.
+        events = self.events
+        self.epic_cache = EpicSubtreeCache(
+            ttl_s=config.tasks.epic_cache_ttl_s,
+            is_live=lambda: events.status == "live",
+        )
+        self.events.epic_cache = self.epic_cache
         # The knowledge graph's two caches (K2 D2, D4), here beside the task
         # graph's for the same reason: each is one process-wide instance —
         # the edge-table snapshot every graph page, panel and note banner

@@ -3,7 +3,7 @@
 
 # TaskGraph
 
-Task-graph transport records and normalizers (blocked-task rows + edges), plus the ready/blocked frontier join, the Needs-attention severity model, the Gates section assembly and the gate scope (which open gates a scoped board shows: its own match, or an in-scope waiter's), the dashboard assembly built on them, the graph-native task-detail page with its bounded neighbour reads and its lazily expanded blocker chain, and the dependency-graph layer: the per-task edge cache (TTL, single-flight, event-evicted), the scope assembly that turns a project or epic plus that cache into a node/edge set with its ghosts, edge states and completeness, the scoped blocked reads carrying Lithos's cycle verdict, and the graph page's view model (layers, callout, chain, hierarchy, embedded payload) with the downstream-impact count the side panel states, plus the task-detail mini-graph's own two-up-one-down scope and its capped node selection, and the cancel consequences: the bounded, cross-project downstream walk over active dependency edges that says what a cancel strands directly and behind, with the claims it releases and the open children it keeps, and the add-dependency relation sentences: each sentence about a task mapped to the edge it means (and back), whether the relation is already among a task's edges, and what it will mean for readiness by the blocker's status.
+Task-graph transport records and normalizers (blocked-task rows + edges), plus the ready/blocked frontier join, the Needs-attention severity model, the Gates section assembly and the gate scope (which open gates a scoped board shows: its own match, or an in-scope waiter's), the dashboard assembly built on them with the epic strip's per-epic subtree cache (TTL, single-flight, evicted by the task events that can change a rollup), the graph-native task-detail page with its bounded neighbour reads and its lazily expanded blocker chain, and the dependency-graph layer: the per-task edge cache (TTL, single-flight, event-evicted), the scope assembly that turns a project or epic plus that cache into a node/edge set with its ghosts, edge states and completeness, the scoped blocked reads carrying Lithos's cycle verdict, and the graph page's view model (layers, callout, chain, hierarchy, embedded payload) with the downstream-impact count the side panel states, plus the task-detail mini-graph's own two-up-one-down scope and its capped node selection, and the cancel consequences: the bounded, cross-project downstream walk over active dependency edges that says what a cancel strands directly and behind, with the claims it releases and the open children it keeps, and the add-dependency relation sentences: each sentence about a task mapped to the edge it means (and back), whether the relation is already among a task's edges, and what it will mean for readiness by the blocker's status.
 
 **Tier:** Foundation
 
@@ -16,7 +16,8 @@ Task-graph transport records and normalizers (blocked-task rows + edges), plus t
 | `lithos_lens.board_strips` | S | 2 | 2 |
 | `lithos_lens.cancel_consequences` | M | 4 | 2 |
 | `lithos_lens.dashboard` | M | 2 | 0 |
-| `lithos_lens.epic_strip` | S | 2 | 3 |
+| `lithos_lens.epic_cache` | S | 2 | 0 |
+| `lithos_lens.epic_strip` | M | 2 | 5 |
 | `lithos_lens.frontier` | L | 1 | 1 |
 | `lithos_lens.frontier_fallback` | XS | 0 | 1 |
 | `lithos_lens.frontier_join` | S | 0 | 3 |
@@ -69,8 +70,14 @@ Task-graph transport records and normalizers (blocked-task rows + edges), plus t
 - class `TaskSummary`
 - class `DashboardData`
 
+### `lithos_lens.epic_cache`
+- class `EpicSubtree` — What one epic's subtree reduces to: its progress counts and members.
+- class `EpicSubtreeCache` — Per-epic subtrees with a TTL, single-flight reads and event eviction.
+
 ### `lithos_lens.epic_strip`
 - class `EpicChildrenClient` — The narrow client surface the strip needs.
+- def `subtree_of` — Reduce one epic's recursive children to its counts and members.
+- def `rollup_of` — One epic's progress chip, with its full descendant set.
 - def `build_epic_rollup` — Roll one epic's recursive children up into its progress chip.
 - def `load_epic_rollups` — Fan ``lithos_task_children`` out over EVERY open epic in the snapshot.
 - class `EpicStrip` — One epic-strip load: the chips, the read-failure flag, and what it hid.

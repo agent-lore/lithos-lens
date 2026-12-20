@@ -39,7 +39,9 @@ def event_stream_response(hub: EventHub, stream: EventStream) -> Response:
         # `error` and does NOT retry, which is exactly the handoff wanted
         # here — tasks.js arms its polling fallback on that event, so the
         # refused tab gets a slower board instead of the process getting
-        # one more queue it has already said it cannot afford.
+        # one more queue it has already said it cannot afford. Each poll
+        # tick then dials once more, so a slot freed later is picked up
+        # at the poll cadence rather than never.
         #
         # No log line here: the hub already records the refusal, and it
         # does so RATE-LIMITED. A warning per refusal would hand the same

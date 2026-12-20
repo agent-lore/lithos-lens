@@ -67,6 +67,7 @@ from lithos_lens.config_schema import (
     DEFAULT_TASKS_DEFAULT_TIME_RANGE_DAYS,
     DEFAULT_TASKS_DESCRIPTION_PREVIEW_CHARS,
     DEFAULT_TASKS_DISPATCH_TRIGGER_TAG_PREFIXES,
+    DEFAULT_TASKS_EPIC_CACHE_TTL_S,
     DEFAULT_TASKS_FRONTIER_LIMIT,
     DEFAULT_TASKS_GATE_WAITING_ATTENTION_HOURS,
     DEFAULT_TASKS_STALE_OPEN_AGE_DAYS,
@@ -151,6 +152,7 @@ __all__ = [
     "DEFAULT_TASKS_CLAIM_EXPIRING_SOON_MINUTES",
     "DEFAULT_TASKS_DEFAULT_TIME_RANGE_DAYS",
     "DEFAULT_TASKS_DESCRIPTION_PREVIEW_CHARS",
+    "DEFAULT_TASKS_EPIC_CACHE_TTL_S",
     "DEFAULT_TASKS_DISPATCH_TRIGGER_TAG_PREFIXES",
     "DEFAULT_TASKS_FRONTIER_LIMIT",
     "DEFAULT_TASKS_GATE_WAITING_ATTENTION_HOURS",
@@ -395,6 +397,9 @@ def _parse_tasks(data: Any, config_path: Path) -> TasksConfig:
         ),
         description_preview_chars=bounded_int(
             "description_preview_chars", DEFAULT_TASKS_DESCRIPTION_PREVIEW_CHARS
+        ),
+        epic_cache_ttl_s=bounded_int(
+            "epic_cache_ttl_s", DEFAULT_TASKS_EPIC_CACHE_TTL_S
         ),
         gate_waiting_attention_hours=bounded_int(
             "gate_waiting_attention_hours", DEFAULT_TASKS_GATE_WAITING_ATTENTION_HOURS

@@ -314,6 +314,7 @@ The current configuration model includes:
 - `tasks.frontier_limit`
 - `tasks.default_time_range_days`
 - `tasks.description_preview_chars`
+- `tasks.epic_cache_ttl_s`
 - `tasks.default_status_groups`
 - `tasks.project_convention` *(deprecated: parsed and ignored, REQUIREMENTS §4.4)*
 - `tasks.project_tag_key`
@@ -2233,6 +2234,22 @@ The knowledge caches the hub patches (§5.7):
   from caching — a gap wider than the replay buffer could otherwise leave a
   quarantined note drawn active for a whole TTL.
 
+The epic strip's subtree cache (`epic_cache.py`, one entry per open epic,
+`[tasks].epic_cache_ttl_s`) is evicted on the same path, before the fan-out.
+`task.completed`, `task.cancelled`, `task.reopened` and `task.updated` drop
+every cached epic that is the event's task or has it as a descendant, and
+retire any subtree read in flight. `task.created` flushes the cache, because
+its payload (`{task_id, title, updated_at}`) does not name the new task's
+parent. `lens.refresh` flushes it too. Claims, releases and findings change no
+rollup and evict nothing. A child moved by an edge upsert emits no event, so
+the TTL is what bounds that change.
+The cache serves and stores only while the hub is `live`, checked on every
+read and every store, so a render already under way when the stream drops
+reads the rest of its subtrees upstream. The hub also flushes it whenever it
+leaves `live`: with nothing to evict them, entries would otherwise outlive the
+outage, and the reconnect's `lens.refresh` may be deferred. A TTL of 0 bypasses
+the cache entirely.
+
 On reconnect Lens sends `Last-Event-ID` so Lithos replays its ring buffer from
 the last received event, and broadcasts one synthetic `lens.refresh` to browser
 subscribers — both streams — as the correctness backstop for gaps wider than
@@ -2273,7 +2290,13 @@ Browser behavior on the dashboard:
 - optimistic task-row updates where practical
 - fragment refresh/reconciliation when needed
 - reconnect handling
-- polling/degraded fallback behavior when live updates are unavailable
+- polling/degraded fallback behavior when live updates are unavailable. A
+  stream the browser has closed for good (any non-200, such as the 503 at the
+  subscriber ceiling) is dialled again on each poll tick, so the fallback is
+  never permanent
+- no rendering while the tab is hidden: a poll, an event's reconcile or the
+  gate timer that fires in a hidden tab leaves the refresh owed, and showing
+  the tab pays it once (and re-dials a stream that went down meanwhile)
 
 On the knowledge graph page, the "graph changed — refresh" pill (§5.7,
 Knowledge graph canvas); it never redraws or re-lays out the canvas itself.

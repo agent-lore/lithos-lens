@@ -208,6 +208,7 @@ LITHOS_LENS_AGENT_ID=lithos-lens
 # Tasks view — graph-native dashboard
 LITHOS_LENS_TASKS_AUTO_REFRESH_INTERVAL_S=30     # polling fallback when SSE disconnects
 LITHOS_LENS_TASKS_FRONTIER_LIMIT=500             # limit for task_ready / task_blocked
+LITHOS_LENS_TASKS_EPIC_CACHE_TTL_S=600           # epic-strip subtree cache TTL; task events evict, 0 = off
 LITHOS_LENS_TASKS_DEFAULT_TIME_RANGE_DAYS=30     # resolved_since window for Completed/Cancelled
 LITHOS_LENS_TASKS_GATE_WAITING_ATTENTION_HOURS=24
 LITHOS_LENS_TASKS_CLAIM_EXPIRING_SOON_MINUTES=10
@@ -321,6 +322,7 @@ agent_id = "lithos-lens"          # the Lens SERVICE agent; operator identity is
 auto_refresh_interval_s = 30      # polling fallback when SSE disconnects
 default_time_range_days = 30      # resolved_since window for Completed/Cancelled sections
 frontier_limit = 500              # limit passed to task_ready / task_blocked
+epic_cache_ttl_s = 600            # epic-strip subtree cache TTL (s); task events evict sooner; 0 = off
 gate_waiting_attention_hours = 24 # Needs-attention rule 3: human gate waiting
 claim_expiring_soon_minutes = 10  # Needs-attention rule 4: claim expiring soon
 unclaimed_ready_age_minutes = 60  # Needs-attention rule 6: ready-but-unclaimed
@@ -546,7 +548,7 @@ The Operator View renders, top-to-bottom, the following sections. Each is render
 - The same rule binds the ordinary section lines, per window: a section whose read did not answer MUST say so (`Completed tasks could not be loaded … whether any match these filters is unknown`) rather than `No completed tasks match these filters`, which contradicts the banner directly above it. Only that section — the windows that answered keep the filter wording, and a window that answered with rows still renders them.
 - The rolled-up count the empty-open-side panel reports counts **every** open row the board cannot place, epics and unknown future task types alike — a row withheld from every surface must never let the healthy stripe claim an empty board.
 
-The read count follows the number of **open epics** (one recursive children call each), not the number of chips: scoping is applied to the display, after the subtrees are read. That count is bounded in flight rather than capped — see `epic_strip.EPIC_FANOUT_BATCH` — because a capped strip would drop epics rather than describe them. (This replaces the original "the epic count is expected to stay small (tens)": at ~20 projects the corpus outgrew it, and the strip became a wall of chips most of which matched nothing on the board showing them.)
+The read count follows the number of **open epics** (one recursive children call each), not the number of chips: scoping is applied to the display, after the subtrees are read. Those reads go through a per-epic subtree cache (`[tasks].epic_cache_ttl_s`, default 600 s), evicted by any task event that can change an epic's counts or members and flushed on `task.created` and `lens.refresh`. The cache is used only while Lens's event stream is live, since events are what keep it current: with events disabled or the upstream down, every render reads every subtree, and leaving `live` empties it. While live, a refresh with nothing changed under the epics reads no subtree at all; before the cache, these reads were most of production Lithos's traffic (Lithos task f7b86374). That count is bounded in flight rather than capped — see `epic_strip.EPIC_FANOUT_BATCH` — because a capped strip would drop epics rather than describe them. (This replaces the original "the epic count is expected to stay small (tens)": at ~20 projects the corpus outgrew it, and the strip became a wall of chips most of which matched nothing on the board showing them.)
 
 #### 5.2.2 Needs attention — severity model v2
 
@@ -792,6 +794,8 @@ Normalized browser events preserve the Lithos event `id` for dedupe and carry `r
 #### 5.8.3 Reconnection
 
 - On disconnect: exponential backoff per `events.reconnect_backoff_ms`; a `Live updates paused — reconnecting` badge; polling fallback every `tasks.auto_refresh_interval_s` with a transient `Refreshed via fallback` toast per successful poll.
+- A browser stream that is closed for good (any non-200: the subscriber-ceiling 503, a proxy error) is dialled again on every poll tick and whenever the tab is shown, so the polling fallback is never permanent.
+- A hidden tab renders nothing: the poll, an event's reconcile and the gate timer leave the refresh owed, and showing the tab pays it once.
 - On reconnect: Lens sends **`Last-Event-ID`** so Lithos replays its ring buffer from the last received event, **and** broadcasts one synthetic `lens.refresh` to browser subscribers as a correctness backstop (replay beyond the buffer is impossible, so a full refresh is the only guarantee).
 
 #### 5.8.4 Server-side recompute and rolling buffers

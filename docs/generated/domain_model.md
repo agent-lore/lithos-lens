@@ -13,6 +13,7 @@ classDiagram
     +status EventStatus
     +last_event_id str
     +graph_cache GraphCache | None
+    +epic_cache EpicSubtreeCache | None
     +edge_table EdgeTable | None
     +note_facts NoteFactsCache | None
   }

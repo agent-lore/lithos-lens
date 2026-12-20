@@ -719,6 +719,7 @@ async def _render_tasks(
                 # than this is assembled like any other, then left out of the
                 # default datalist by the template.
                 agent_inactive_days=tasks_config.agent_inactive_days,
+                epic_cache=state.epic_cache,
             ),
             _selected_panel(request, state),
         )

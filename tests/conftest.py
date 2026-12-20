@@ -85,6 +85,15 @@ def _no_ambient_writes_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+#: The epic-cache TTL (f7b86374), removed for the whole suite for the same
+#: reason: the default-TTL config test loads a file of its own, and the route
+#: test that counts subtree reads assumes the shipped cache. A shell exporting
+#: ``LITHOS_LENS_TASKS_EPIC_CACHE_TTL_S=0`` would fail both.
+@pytest.fixture(autouse=True)
+def _no_ambient_epic_cache_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LITHOS_LENS_TASKS_EPIC_CACHE_TTL_S", raising=False)
+
+
 @pytest.fixture(autouse=True)
 def dotenv_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Make dotenv an INPUT of the test: the loader reads this path, nothing else.

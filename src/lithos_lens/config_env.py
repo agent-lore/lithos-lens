@@ -76,6 +76,7 @@ def apply_env_overrides(cfg: LithosLensConfig) -> LithosLensConfig:
     description_preview_env = os.environ.get(
         "LITHOS_LENS_TASKS_DESCRIPTION_PREVIEW_CHARS", ""
     )
+    epic_cache_ttl_env = os.environ.get("LITHOS_LENS_TASKS_EPIC_CACHE_TTL_S", "")
     # Deprecated (§4.4) and read anyway: "ignored" says what CONSULTS the
     # value, not that a value an operator set may be dropped. No "" default,
     # like ``trigger_prefixes_env`` below: WRITING the knob is what the notice
@@ -184,6 +185,7 @@ def apply_env_overrides(cfg: LithosLensConfig) -> LithosLensConfig:
             ("claim_expiring_soon_minutes", claim_expiry_env),
             ("stale_open_age_days", stale_open_env),
             ("description_preview_chars", description_preview_env),
+            ("epic_cache_ttl_s", epic_cache_ttl_env),
             ("agent_inactive_days", agent_inactive_env),
             ("unclaimed_ready_age_minutes", unclaimed_env),
         )
