@@ -2846,7 +2846,9 @@ resolves — never configuration. The trusted-network boundary is therefore the
 only protection there is, which is why it is stated on `/operator` (§5.1).
 
 **Identity resolution** is `lens_operator` cookie → `[writes].default_operator`
-→ none. An operator id must match `^[a-z0-9][a-z0-9-]{0,62}$`; anything else is
+→ none. An operator id must match `^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`:
+it starts and ends with a letter or digit, as Lithos's agent ids must, or
+Lithos would refuse it at registration (`invalid_agent_id`). Anything else is
 invalid, and invalid means *absent* when read from the cookie (the configured
 default then applies), a **load failure** for `default_operator`, and the form
 re-rendered with the reason on `POST /operator`. The cookie is validated on

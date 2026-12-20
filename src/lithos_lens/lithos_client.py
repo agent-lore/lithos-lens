@@ -508,9 +508,11 @@ class LithosClient(LithosWriteMethods, LithosGraphReadMethods):
 
         The second request shape of ``lithos_agent_register``: ``type="human"``
         and no display name, so the registry row says what the id is rather
-        than inventing a person's name for it. Lithos auto-registers an unknown
-        ``agent`` on any write UNTYPED, which is what this pre-empts — the agent
-        pickers and the Planning View's human definition read the type.
+        than inventing a person's name for it. An unregistered ``agent`` is
+        refused on any write (``agent_not_registered``) where Lithos enforces
+        registration, and registered UNTYPED where it does not; this pre-empts
+        both, and the agent pickers and the Planning View's human definition
+        read the type.
 
         Returns whether the registration landed — and "landed" means Lithos
         ACKNOWLEDGED it: the vendored response's ``success`` is ``true``

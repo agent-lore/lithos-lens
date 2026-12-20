@@ -216,10 +216,13 @@ def test_cookie_beats_default_beats_none(
         "a1",
         "operator-2",
         "d" * 63,
-        # Digit-leading is inside ^[a-z0-9][a-z0-9-]{0,62}$ (clarification 6).
+        # Digit-leading is allowed (clarification 6).
         "0",
         "0-person",
         "7" * 63,
+        "a-b",
+        "a--b",
+        "d" * 61 + "-d",
     ],
 )
 def test_the_id_rule_accepts_a_lowercase_slug(value: str) -> None:
@@ -228,7 +231,22 @@ def test_the_id_rule_accepts_a_lowercase_slug(value: str) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["", "Dave", "dave_smith", "-dave", "dave ", " dave", "dav e", "d" * 64, "dävé"],
+    [
+        "",
+        "Dave",
+        "dave_smith",
+        "-dave",
+        "dave ",
+        " dave",
+        "dav e",
+        "d" * 64,
+        "dävé",
+        # Lithos refuses a trailing dash with invalid_agent_id (Lithos task
+        # 75167417), so Lens must refuse it first (Lithos task 751a2118).
+        "dave-",
+        "-",
+        "d" * 62 + "-",
+    ],
 )
 def test_the_id_rule_refuses_anything_else(value: str) -> None:
     assert not valid_operator_id(value)
@@ -238,9 +256,10 @@ def test_the_id_rule_refuses_anything_else(value: str) -> None:
 
 
 def test_the_first_ensure_registers_once_and_the_second_makes_no_call() -> None:
-    """Register-once: Lithos auto-registers an unknown ``agent`` UNTYPED on any
-    write, so the first write's identity is registered as ``type="human"``
-    first — and exactly once per process, because the ledger is in memory."""
+    """Register-once: Lithos refuses a write by an unregistered ``agent`` (or,
+    where registration is not enforced, registers it UNTYPED), so the first
+    write's identity is registered as ``type="human"`` first — and exactly
+    once per process, because the ledger is in memory."""
     fake, registry = _fake(), _registry()
 
     first = _run(registry.ensure_registered(fake, "dave"))

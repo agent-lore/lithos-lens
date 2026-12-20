@@ -72,9 +72,11 @@ the divergence instead of letting the doc and the contract matrix fight.
 - `tests/test_lithos_contract.py` (`LITHOS_URL`-gated): the vendored request
   shapes are validated against the live server's `tools/list` input schemas.
   **This is a manual host-side step today** — run `make contracts-verify`
-  (defaults to `http://localhost:8765`) whenever contracts are added or
-  changed; a scheduled CI run against a seeded instance (which will also
-  verify response shapes live) is tracked as Lithos task `c144b363`.
+  (defaults to the staging server, `http://localhost:8766`; never point it at
+  production) whenever contracts are added or changed. The real leg registers
+  its own agent id, `test-lithos-lens-contract`, because Lithos refuses writes
+  by unregistered ids. A scheduled CI run against a seeded instance (which
+  will also verify response shapes live) is tracked as Lithos task `c144b363`.
 - `_tools_snapshot.json` (refresh via `make contracts-snapshot`) is an advisory
   dump of ALL live tools' input schemas, so a hermetic agent can author a new
   client method against the real request schema. Underscore-prefixed files are

@@ -41,7 +41,8 @@ Lithos MCP tools comes from the vendored contracts in `tests/contracts/`
   server tools (refresh: `make contracts-snapshot`) for authoring new methods.
 - `make contracts-verify` (host-side, manual — CI does not run it; scheduled
   seeded run tracked as Lithos task `c144b363`) verifies the vendored
-  contracts against a live server. Run it when adding or changing a contract.
+  contracts against a live server, staging by default; never production.
+  Run it when adding or changing a contract.
 
 ## Agent skills
 
