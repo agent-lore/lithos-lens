@@ -280,9 +280,15 @@ test("a render id no longer held sends the browser to the full page", async ({
     document.querySelector("#kgraph-panel")!.setAttribute("data-kgraph-render", "gone");
   });
 
+  // Wait for the NEW document's load, not a poll of the old one: an evaluate
+  // that lands while the old document is being torn down throws "Execution
+  // context was destroyed", which expect.poll does not retry. A same-document
+  // swap (pushState) fires no load, so a regression still fails here.
+  const fullPageLoaded = page.waitForEvent("load");
   await clickNode(page, CAPACITY);
+  await fullPageLoaded;
 
-  await expect.poll(() => sameDocument(page)).toBe(false);
+  expect(await sameDocument(page)).toBe(false);
   await expect.poll(() => query(page)).toEqual({ focus: PLAN, selected: CAPACITY });
   await nodePanel(page, CAPACITY);
   await canvasReady(page);
