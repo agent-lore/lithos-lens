@@ -315,7 +315,7 @@ make test       # pytest
 make check      # all of the above
 ```
 
-Regenerate the architecture docs (component diagram, domain model, metrics, and
+Regenerate the architecture docs (component diagram, domain model, and
 per-component pages under [docs/generated/](docs/generated/README.md)) after
 changing code or models:
 
@@ -325,7 +325,10 @@ make diagrams   # = pytest tests/guardrail/ -q; commit the result
 
 `make test` runs the guardrail tests too, so a normal test run also rewrites
 `docs/generated/`. CI's `diagrams` job fails if the committed views drift from the
-code. See `docs/architecture.toml` (the model) and `tests/guardrail/AGENTS.md`
+code, and on a pull request it measures the base and the head and posts the
+architecture quality review (`make metrics-diff CHECK=1` locally). The metrics
+snapshot is measured, never committed: `make diagrams` writes it to the
+git-ignored `.guardrail/`. See `docs/architecture.toml` (the model) and `tests/guardrail/AGENTS.md`
 (the generator contracts).
 
 ## Roadmap and Tracking
