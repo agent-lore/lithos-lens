@@ -106,6 +106,7 @@ from lithos_lens.tasks import TASK_STATUSES, TaskRecord, task_detail_path
 from lithos_lens.telemetry import get_tracer
 from lithos_lens.write_audit import AUDIT_EVENT, WriteLedger, record_attempt
 from lithos_lens.write_errors import (
+    AGENT_NOT_REGISTERED,
     CONFLICT,
     CONFLICT_STATUS,
     NO_SUBJECT,
@@ -685,6 +686,7 @@ class WriteFunnel:
             ledger.result = "rejected"
             ledger.envelope = dict(outcome.envelope)
             problem = map_write_error("create", outcome.envelope)
+            self._forget_if_unregistered(problem, identity.id)
             ledger.code = problem.code
             return await write.render_form(
                 request, typed, problem, {}, problem.status_code
@@ -781,6 +783,7 @@ class WriteFunnel:
         self, request: Request, ledger: WriteLedger, problem: WriteProblem, htmx: bool
     ) -> Response:
         """Record a write that did not apply, and answer it in the right mode."""
+        self._forget_if_unregistered(problem, ledger.operator)
         if problem.kind == "unknown_outcome":
             ledger.result = "unknown"
         elif problem.kind == CONFLICT:
@@ -800,6 +803,12 @@ class WriteFunnel:
             },
             status_code=problem.status_code,
         )
+
+    def _forget_if_unregistered(self, problem: WriteProblem, operator: str) -> None:
+        """Lithos holds no registration for the operator: drop Lens's memory
+        of registering it, so the operator's next attempt registers again."""
+        if problem.code == AGENT_NOT_REGISTERED and operator:
+            self._registry.forget(operator)
 
     def _fragment(self, request: Request, problem: WriteProblem) -> Response:
         """An HTMX attempt that did not apply: its copy, as a 200 fragment.

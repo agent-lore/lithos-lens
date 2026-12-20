@@ -1080,6 +1080,7 @@ Lithos write failures return `{status: "error", code, message}`. Lens MUST map e
 | `self_edge` | "A task can't depend on itself." |
 | `not_a_gate` | "*\<Task\>* isn't a gate — `waits_on_gate` edges must start from a gate task." |
 | `invalid_edge_type` | A Lens defect (the form offers only valid types): the unknown-code path, logged at error |
+| `agent_not_registered` | "Lithos has no registration for your operator identity, so it refused this write." with "try again": the registration Lens remembers is gone upstream, so Lens forgets it and the retry registers the identity first (5C.5) |
 | *(unknown code)* | Show code + message verbatim with a "report this" hint — forward-compatible with new upstream codes |
 
 ### 5C.5 Operator identity
@@ -1088,7 +1089,7 @@ Writes are attributed to a **named human operator**, distinct from the Lens serv
 
 - Resolution order: **`lens_operator` cookie** → **`[writes].default_operator`** → none. The cookie is user input and is validated on every read.
 - **With no identity, no write affordance renders** — only a "choose an operator to act" link to the **operator page** (`GET`/`POST /operator`), which shows the current identity and its source, sets or switches it (then sets the cookie), and carries the security-boundary statement (5C.1). A POST that arrives without an identity is redirected to that page and is **not replayed** — the operator repeats the action.
-- **Registration precedes the first write.** Lithos auto-registers an unknown `agent` on any write, untyped; so on first use of an identity Lens registers it — `lithos_agent_register(id=<operator>, type="human")` — and refuses the write if that fails.
+- **Registration precedes the first write.** Lithos refuses a write by an unregistered `agent` (`agent_not_registered`; where registration is not enforced it registers the id untyped instead), so on first use of an identity Lens registers it — `lithos_agent_register(id=<operator>, type="human")` — and refuses the write if that fails. If Lithos later answers `agent_not_registered` anyway, Lens forgets that it registered the identity, so the next attempt registers it again (5C.4).
 - **Impersonation guard.** Re-registering an existing id with a type overwrites that agent's type and un-archives it. Lens MUST look the id up **exactly** (`lithos_agent_info`) — not in `lithos_agent_list`, which hides archived agents by default — and accept an identity only when the lookup finds nothing or finds an agent of type `human`. Its own service agent's id, and any id that exists with another type or with none, is refused; when the lookup fails, a new identity is not accepted.
 - Every write passes `agent=<operator>`. The service agent (`lithos-lens`, type `web-ui`) is used for reads and registration only — audit trails MUST be able to distinguish "Lens the process" from "the human driving it".
 - The current identity is displayed near every write affordance, with a "switch" affordance.

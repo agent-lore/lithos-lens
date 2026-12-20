@@ -75,14 +75,21 @@ MAX_OPERATOR_ID_LENGTH = 63
 #: value re-renders the form). A lowercase slug — the spelling agent ids
 #: already use upstream — so the name in an audit line is the name a person
 #: types, with no case or whitespace variants of one identity.
+#:
+#: It must never accept an id Lithos refuses. Lithos checks every agent id
+#: against ``[a-z0-9](?:[a-z0-9-]*[a-z0-9])?``, at most 64 characters
+#: (``lithos.agent_registry``), and answers ``invalid_agent_id`` otherwise, so
+#: an id Lens let through would fail at registration, before its first write.
+#: Hence the last character too must be a letter or digit; the 63-character
+#: ceiling is inside Lithos's 64.
 _OPERATOR_ID_PATTERN = re.compile(
-    rf"^[a-z0-9][a-z0-9-]{{0,{MAX_OPERATOR_ID_LENGTH - 1}}}$"
+    rf"^[a-z0-9](?:[a-z0-9-]{{0,{MAX_OPERATOR_ID_LENGTH - 2}}}[a-z0-9])?$"
 )
 
 #: The rule as a sentence, for the messages that have to state it.
 OPERATOR_ID_RULE = (
-    "lowercase letters, digits and dashes, starting with a letter or digit, "
-    f"at most {MAX_OPERATOR_ID_LENGTH} characters"
+    "lowercase letters, digits and dashes, starting and ending with a letter "
+    f"or digit, at most {MAX_OPERATOR_ID_LENGTH} characters"
 )
 
 OperatorSource = Literal["cookie", "default", "none"]
@@ -271,6 +278,16 @@ class OperatorRegistry:
             return IdentityCheck(False, "belongs_to_agent", REFUSAL_BELONGS_TO_AGENT)
         return _ACCEPTED
 
+    def forget(self, operator_id: str) -> None:
+        """Stop trusting that ``operator_id`` is registered.
+
+        For a write Lithos refused with ``agent_not_registered``: the
+        registration this process remembers is gone upstream, so the next
+        :meth:`ensure_registered` must look the id up and register it again
+        rather than skip straight to the write.
+        """
+        self._registered.discard(operator_id)
+
     async def ensure_registered(
         self, client: OperatorLithosClient, operator_id: str
     ) -> IdentityCheck:
@@ -282,8 +299,10 @@ class OperatorRegistry:
         id became an agent's. This is where the guard BINDS: the lookup is
         this call's own, never one an earlier page visit did.
 
-        Lithos auto-registers an unknown ``agent`` on any write, untyped, which
-        is what this call exists to pre-empt: the agent pickers and the Planning
+        An unregistered ``agent`` is refused on any write
+        (``agent_not_registered``) where Lithos enforces registration, and
+        registered untyped where it does not. This call pre-empts both: the
+        write needs the id registered, and the agent pickers and the Planning
         View's definition of a human read the registry's type.
 
         Already registered in this process → no call at all, which is both the

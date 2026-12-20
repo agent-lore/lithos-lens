@@ -52,9 +52,12 @@ contracts-snapshot:
 
 # Verify the vendored contracts (and the fake<->real matrix) against a live
 # Lithos server. Manual host-side step until the seeded scheduled run lands
-# (Lithos task c144b363). URL from $LITHOS_URL, default http://localhost:8765.
+# (Lithos task c144b363). URL from $LITHOS_CONTRACT_URL (deliberately not the
+# generic $LITHOS_URL), default the STAGING server on this host
+# (http://localhost:8766). The suite registers its own test- agent id and sends
+# refused writes, so it refuses production (port 8765) whatever is set.
 contracts-verify:
-	LITHOS_URL=$(or $(LITHOS_URL),http://localhost:8765) \
+	LITHOS_CONTRACT_URL=$(or $(LITHOS_CONTRACT_URL),http://localhost:8766) \
 		uv run pytest tests/test_lithos_contract.py tests/test_lithos_contracts.py -q
 
 # Run the app in fake-Lithos app mode: the real UI served against in-memory

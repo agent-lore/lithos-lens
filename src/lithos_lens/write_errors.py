@@ -699,6 +699,25 @@ def _lens_defect(attempt: _Attempt) -> WriteProblem:
     return _unmapped_code(attempt, log_level="error")
 
 
+#: Lithos refuses a write by an agent id it holds no registration for (Lithos
+#: task 75167417). Lens registers every operator before its first write and
+#: remembers that it did, so this code means that registration is gone upstream;
+#: the funnel forgets it on this code, so the next attempt registers it again.
+AGENT_NOT_REGISTERED = "agent_not_registered"
+
+
+def _agent_not_registered(attempt: _Attempt) -> WriteProblem:
+    """The operator's registration is gone from Lithos (a restored or rebuilt
+    store, for instance). Nothing to fix in the form: trying again works,
+    because the funnel has already dropped Lens's memory of registering it."""
+    return _refused(
+        attempt,
+        "Lithos has no registration for your operator identity, so it refused "
+        "this write.",
+        hint="Try again: Lens will register the identity first.",
+    )
+
+
 def _unmapped_code(
     attempt: _Attempt, *, log_level: RefusalLogLevel = "warning"
 ) -> WriteProblem:
@@ -736,6 +755,7 @@ _ROWS: Mapping[str, Callable[[_Attempt], WriteProblem]] = {
     "self_edge": _self_edge,
     "not_a_gate": _not_a_gate,
     "invalid_edge_type": _lens_defect,
+    AGENT_NOT_REGISTERED: _agent_not_registered,
 }
 
 #: Every code §5C.4 spells a row for. Exposed so the contracts added in T3-W3

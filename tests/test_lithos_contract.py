@@ -7,13 +7,23 @@ assertions against both :class:`FakeLithosClient` and the real
 :class:`LithosClient`, so a whole class of drift fails here as a matrix red
 instead of being re-fixed instance by instance.
 
-The real leg is guarded on ``LITHOS_URL`` (host/CI only, per the
-hermetic-gate rule): without it the leg skips and the unit run stays fully
-hermetic. With it, the suite dials that server, so only contracts that hold
-regardless of server data are asserted here — coded not-found envelopes for
-ids nothing should ever create, claims-presence semantics, limit bounds, and
-shape invariants over whatever rows come back. Anything pinned to specific
-demo fixture rows lives in ``test_fake_lithos.py``.
+The real leg is guarded on ``LITHOS_CONTRACT_URL`` (host/CI only, per the
+hermetic-gate rule), which ``make contracts-verify`` sets to staging. Without
+it the leg skips and the unit run stays fully hermetic; a generic
+``LITHOS_URL`` does not arm it, and production is refused before any client is
+built (``tests.conftest.live_contract_url``). With it, the suite dials that
+server, so only contracts that hold regardless of server data are asserted
+here — coded not-found envelopes for ids nothing should ever create,
+claims-presence semantics, limit bounds, and shape invariants over whatever
+rows come back. Anything pinned to specific demo fixture rows lives in
+``test_fake_lithos.py``.
+
+Lithos refuses a write whose ``agent`` is not registered (``agent_not_registered``,
+Lithos task 75167417), and checks that BEFORE the task id. So the real leg
+registers :data:`CONTRACT_AGENT` before its first test, or every refused-write
+contract below would see that code instead of ``task_not_found``. The id
+carries the ``test-`` prefix the Lithos skill asks probes to use, so a sweep
+can find it.
 
 Behavior sources for the encoded contracts: lithos ``tools/tasks.py``
 (task_get task_not_found; task_status empty-tasks-on-missing; task_children
@@ -23,7 +33,6 @@ empty-on-missing; task_edge_list invalid_input on a bad direction) and
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -43,30 +52,49 @@ from lithos_lens.lithos_client import (
 )
 from lithos_lens.task_graph import BlockedTaskRecord
 from lithos_lens.tasks import note_updated_sort_key
-from tests.conftest import CONTRACTS_DIR, load_contract
+from tests.conftest import (
+    CONTRACT_URL_ENV,
+    CONTRACTS_DIR,
+    live_contract_url,
+    load_contract,
+)
 
 pytestmark = pytest.mark.anyio
 
 # An id no real deployment should ever hold — the not-found legs of the
-# matrix depend on it being absent on the LITHOS_URL server too.
+# matrix depend on it being absent on the live server too.
 MISSING_ID = "lithos-lens-contract-suite-no-such-id"
 
-REAL_URL_ENV = "LITHOS_URL"
+# The agent every write below is attributed to. Registered on the real server
+# before the first real-leg test (see the module docstring).
+CONTRACT_AGENT = "test-lithos-lens-contract"
+
+# The servers CONTRACT_AGENT has been registered on in this run, so it is
+# registered once per run rather than once per test.
+_registered_on: set[str] = set()
 
 
 @pytest.fixture(params=["fake", "real"])
 async def client(request: pytest.FixtureRequest) -> AsyncIterator[LithosClientProtocol]:
-    """One client per matrix leg; the real leg skips unless LITHOS_URL is set."""
+    """One client per matrix leg; the real leg skips unless LITHOS_CONTRACT_URL
+    is set."""
     if request.param == "real":
-        url = os.environ.get(REAL_URL_ENV, "").strip()
+        url = live_contract_url()
         if not url:
             pytest.skip(
-                f"real-Lithos contract leg needs {REAL_URL_ENV} "
-                "(host/CI only; unit runs stay hermetic)"
+                f"real-Lithos contract leg needs {CONTRACT_URL_ENV} "
+                "(make contracts-verify; unit runs stay hermetic)"
             )
-        real = LithosClient(LithosConfig(url=url))
+        # The client's own startup registration, under the suite's id: the
+        # canonical lithos_agent_register request (tests/contracts/).
+        real = LithosClient(LithosConfig(url=url, agent_id=CONTRACT_AGENT))
         await real.startup()
         try:
+            if url not in _registered_on:
+                assert await real.register_agent(), (
+                    f"could not register {CONTRACT_AGENT} on {url}"
+                )
+                _registered_on.add(url)
             yield real
         finally:
             await real.close()
@@ -146,7 +174,7 @@ async def test_completing_a_missing_task_is_task_not_found_on_both_legs(
     "no such task" and "not open" — the fact the write funnel's re-read
     exists to disambiguate."""
     with pytest.raises(LithosToolError) as excinfo:
-        await client.task_complete(MISSING_ID, agent="lithos-lens-contract-suite")
+        await client.task_complete(MISSING_ID, agent=CONTRACT_AGENT)
     assert excinfo.value.code == "task_not_found"
 
 
@@ -154,7 +182,7 @@ async def test_cancelling_a_missing_task_is_task_not_found_on_both_legs(
     client: LithosClientProtocol,
 ) -> None:
     with pytest.raises(LithosToolError) as excinfo:
-        await client.task_cancel(MISSING_ID, agent="lithos-lens-contract-suite")
+        await client.task_cancel(MISSING_ID, agent=CONTRACT_AGENT)
     assert excinfo.value.code == "task_not_found"
 
 
@@ -162,7 +190,7 @@ async def test_reopening_a_missing_task_is_task_not_found_on_both_legs(
     client: LithosClientProtocol,
 ) -> None:
     with pytest.raises(LithosToolError) as excinfo:
-        await client.task_reopen(MISSING_ID, agent="lithos-lens-contract-suite")
+        await client.task_reopen(MISSING_ID, agent=CONTRACT_AGENT)
     assert excinfo.value.code == "task_not_found"
 
 
@@ -177,7 +205,7 @@ async def test_an_edge_between_missing_tasks_is_task_not_found_on_both_legs(
             from_task_id=MISSING_ID,
             to_task_id=f"{MISSING_ID}-other",
             edge_type="blocks",
-            agent="lithos-lens-contract-suite",
+            agent=CONTRACT_AGENT,
         )
     assert excinfo.value.code == "task_not_found"
 
@@ -193,7 +221,7 @@ async def test_an_edge_write_resolves_both_ids_before_checking_the_edge(
             from_task_id="x",
             to_task_id="x",
             edge_type="blocks",
-            agent="lithos-lens-contract-suite",
+            agent=CONTRACT_AGENT,
         )
     assert excinfo.value.code == "invalid_input"
     assert "from_task_id 'x' is too short" in str(excinfo.value)
@@ -371,11 +399,11 @@ async def test_vendored_contracts_match_live_tool_schemas() -> None:
     data-dependent and deferred to the seeded-instance run (Lithos task
     c144b363).
     """
-    url = os.environ.get(REAL_URL_ENV, "").strip()
+    url = live_contract_url()
     if not url:
         pytest.skip(
-            f"vendored-contract verification needs {REAL_URL_ENV} "
-            "(host/CI only; unit runs stay hermetic)"
+            f"vendored-contract verification needs {CONTRACT_URL_ENV} "
+            "(make contracts-verify; unit runs stay hermetic)"
         )
 
     from dump_lithos_tools import (  # pyright: ignore[reportMissingImports]

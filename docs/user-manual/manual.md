@@ -103,7 +103,7 @@ Findings are the notes agents post against a task as they work: progress, review
 
 ## Acting as an operator
 
-Lens offers a few write actions, and only once you choose an operator identity. Click **choose an operator to act** in the header (or open `/operator`), enter a name under **Act as** and click **Set identity**. An operator id is lowercase letters, digits and dashes, starting with a letter or digit, at most 63 characters. The identity is an **attribution label**: it names who a write is recorded as in Lithos, and proves nothing about who sent the request. Lens has no authentication: it is built for a single operator on a trusted local network, and anyone who can reach it can act. Writes are never attributed to Lens's own service agent, and a name that already belongs to an agent is refused. Use **switch** in the header to change identity.
+Lens offers a few write actions, and only once you choose an operator identity. Click **choose an operator to act** in the header (or open `/operator`), enter a name under **Act as** and click **Set identity**. An operator id is lowercase letters, digits and dashes, starting and ending with a letter or digit, at most 63 characters. The identity is an **attribution label**: it names who a write is recorded as in Lithos, and proves nothing about who sent the request. Lens has no authentication: it is built for a single operator on a trusted local network, and anyone who can reach it can act. Writes are never attributed to Lens's own service agent, and a name that already belongs to an agent is refused. Use **switch** in the header to change identity.
 
 ![](screenshots/operator.png)
 

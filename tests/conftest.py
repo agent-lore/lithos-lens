@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from textwrap import dedent
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from dotenv import load_dotenv as _real_load_dotenv
@@ -36,6 +37,53 @@ def load_contract(tool: str) -> dict[str, Any]:
     payload = json.loads((CONTRACTS_DIR / f"{tool}.json").read_text(encoding="utf-8"))
     assert isinstance(payload, dict)
     return payload
+
+
+#: The live Lithos the contract suite's real leg dials, set by
+#: ``make contracts-verify`` (staging by default). A dedicated name on purpose:
+#: a generic ``LITHOS_URL`` left in a shell, pointing at production say, must
+#: not turn an ordinary test run into a registration and writes against it.
+CONTRACT_URL_ENV = "LITHOS_CONTRACT_URL"
+
+#: Production Lithos as this host reaches it: ``docker/run.sh prod`` publishes
+#: port 8765 (staging is 8766). Refused whatever the environment says.
+PRODUCTION_LITHOS_ENDPOINTS = frozenset(
+    (host, 8765)
+    for host in (
+        "localhost",
+        "127.0.0.1",
+        "0.0.0.0",
+        "::1",
+        "host.docker.internal",
+        "lithos",
+    )
+)
+
+
+def live_contract_url() -> str:
+    """The server the live contract tests may dial, or ``""`` to skip them.
+
+    Read from :data:`CONTRACT_URL_ENV` only, and checked before any client is
+    built: a production endpoint fails the run rather than being dialled,
+    because the real leg registers a test agent and sends refused writes.
+    """
+    url = os.environ.get(CONTRACT_URL_ENV, "").strip()
+    if url and is_production_lithos(url):
+        pytest.fail(
+            f"{CONTRACT_URL_ENV}={url} is production Lithos. The contract suite "
+            "registers a test agent and sends writes, so it runs against "
+            "staging: `make contracts-verify`, or another port.",
+            pytrace=False,
+        )
+    return url
+
+
+def is_production_lithos(url: str) -> bool:
+    """Whether ``url`` names production Lithos on this host."""
+    parts = urlsplit(url)
+    default_port = {"http": 80, "https": 443}.get(parts.scheme, 0)
+    host = (parts.hostname or "").lower()
+    return (host, parts.port or default_port) in PRODUCTION_LITHOS_ENDPOINTS
 
 
 #: The env overrides read with NO default, so that absent and present-empty
