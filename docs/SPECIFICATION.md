@@ -2856,16 +2856,20 @@ every read, not once when it was set. With no identity resolved, the page
 chrome renders a single "choose an operator to act" link in place of any write
 affordance.
 
-**The impersonation guard and register-once.** Lithos auto-registers an unknown
-`agent` on any write, untyped, so Lens registers an identity with
-`lithos_agent_register(id=<operator>, type="human")` before its first write in
-the process; the ids it has **registered** are held in memory, so the cost is
+**The impersonation guard and register-once.** Lithos refuses a write by an
+unregistered `agent` (`agent_not_registered`; where registration is not
+enforced it registers the id untyped instead), so Lens registers an identity
+with `lithos_agent_register(id=<operator>, type="human")` before its first
+write in the process; the ids it has **registered** are held in memory, so the cost is
 one upstream call per identity, not per write, and the whole operation
 (lookup, register, record) is serialised per process — two first writes for one
 identity, a double submit or two tabs, produce exactly one registration. A
 failed registration refuses the write — "could not register the operator
 identity; nothing was changed" — and is not remembered, so the next write
-tries again.
+tries again. A write Lithos refuses with `agent_not_registered` means a
+registration this process remembers is gone upstream (a restored store, for
+instance): the refusal says so, and the funnel forgets the identity, so the
+operator's next attempt registers it again.
 
 What is deliberately **not** remembered is an identity some earlier check
 merely approved. `POST /operator` runs the same guard up front so a refusal is

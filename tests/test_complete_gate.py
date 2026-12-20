@@ -369,6 +369,28 @@ class RegistrationDown(LoggedFake):
         self.register_operator_fails = True
 
 
+class RegistrationLost(LoggedFake):
+    """Lithos no longer holds the operator's registration that Lens recorded
+    (a restored store, say): the next complete is refused with
+    ``agent_not_registered``, as the vendored contract answers it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lose_registration = False
+
+    async def task_complete(self, task_id: str, *, agent: str, outcome: str = ""):
+        if self.lose_registration:
+            self.lose_registration = False
+            raise write_error(
+                "agent_not_registered",
+                f"Agent id {agent!r} is not registered. If you already have an "
+                "id, use it; otherwise register this one first with "
+                f"lithos_agent_register(id={agent!r}, name=..., type=...).",
+                similar_ids=[],
+            )
+        return await super().task_complete(task_id, agent=agent, outcome=outcome)
+
+
 class LookupDown(LoggedFake):
     """The identity guard's exact lookup fails, so a new identity is refused."""
 
@@ -885,6 +907,37 @@ def test_a_failed_registration_refuses_the_write_and_says_nothing_changed(
     assert NOTHING_CHANGED in text
     assert REFUSAL_REGISTRATION_FAILED in text
     assert fake.write_calls == []
+
+
+def test_a_lost_registration_is_explained_and_the_next_write_registers_again(
+    config,
+) -> None:
+    """Lithos task 751a2118. Lens registers an operator once per process and
+    trusts that afterwards, so ``agent_not_registered`` means the registration
+    is gone upstream. The refusal says so, nothing changed, and the funnel
+    forgets the identity: the retry registers it again and goes through."""
+    fake = RegistrationLost()
+    app = create_app(config, lithos_client_factory=lambda _: fake)
+    with TestClient(app, base_url=ORIGIN) as client:
+        client.cookies.set(OPERATOR_COOKIE_NAME, OPERATOR)
+        _complete(client, "gate-external")
+        fake.tool_calls.clear()
+        fake.lose_registration = True
+
+        refused = _complete(client, "gate-human")
+        retried = _complete(client, "gate-human")
+
+    assert refused.status_code == 422
+    text = _text(refused)
+    assert NOTHING_CHANGED in text
+    assert "Lithos has no registration for your operator identity" in text
+    assert retried.status_code == 303
+    registrations = [
+        call for call in fake.tool_calls if call[0] == "lithos_agent_register"
+    ]
+    assert registrations == [
+        ("lithos_agent_register", {"id": OPERATOR, "type": "human"})
+    ]
 
 
 # ── Complete: where it is offered ────────────────────────────────────────

@@ -1,6 +1,6 @@
 {
   "tool": "lithos_note_update",
-  "lithos_version": "lithos 0.6.0 @ 2f31f98 (source read 2026-11-07); success, version_conflict, note_not_found (resolver message) and both invalid_input envelopes also probed against a live server built from that commit on 2026-11-07 — identical keys and messages",
+  "lithos_version": "lithos 0.6.0 @ 2f31f98 (source read 2026-11-07); success, version_conflict, note_not_found (resolver message) and both invalid_input envelopes also probed against a live server built from that commit on 2026-11-07 — identical keys and messages; agent-id refusals from lithos PR #489 @ 519b03f (feat/agent-id-checks, source read 2026-12-20; going live 2026-12-20)",
   "source": [
     "lithos:src/lithos/tools/notes.py::lithos_note_update (the success payload: status, id, title, path, version, warnings; version_conflict as its own top-level status carrying current_version; every other failure the standard error envelope)",
     "lithos:src/lithos/knowledge.py::KnowledgeManager.update (expected_version compared under the write lock; the 'Version conflict: expected <n>, got <m>' message and current_version)",
@@ -9,7 +9,10 @@
     "lithos:src/lithos/knowledge.py::KnowledgeManager.resolve_id (the too-short and 'Document not found' messages)",
     "lithos:src/lithos/errors.py::AmbiguousIdPrefixError",
     "lithos:src/lithos/envelopes.py::error_envelope,invalid_input_envelope",
-    "lithos-lens:tests/contracts/_tools_snapshot.json::lithos_note_update"
+    "lithos-lens:tests/contracts/_tools_snapshot.json::lithos_note_update",
+    "lithos:src/lithos/agent_registry.py::AgentRegistry.ensure_agent_known,_check_new_id,_not_registered (PR #489 @ 519b03f)",
+    "lithos:src/lithos/errors.py::AgentIdError (PR #489 @ 519b03f)",
+    "lithos:src/lithos/tools/_seam.py::tool_span (AgentIdError mapped unconditionally, PR #489 @ 519b03f)"
   ],
   "request": {
     "canonical": {
@@ -81,6 +84,12 @@
             "title": "Agentic coding budgets, revisited"
           }
         ]
+      },
+      {
+        "status": "error",
+        "code": "agent_not_registered",
+        "message": "Agent id 'dave' is not registered. If you already have an id, use it; otherwise register this one first with lithos_agent_register(id='dave', name=..., type=...).",
+        "similar_ids": []
       }
     ]
   },

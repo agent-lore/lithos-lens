@@ -278,6 +278,16 @@ class OperatorRegistry:
             return IdentityCheck(False, "belongs_to_agent", REFUSAL_BELONGS_TO_AGENT)
         return _ACCEPTED
 
+    def forget(self, operator_id: str) -> None:
+        """Stop trusting that ``operator_id`` is registered.
+
+        For a write Lithos refused with ``agent_not_registered``: the
+        registration this process remembers is gone upstream, so the next
+        :meth:`ensure_registered` must look the id up and register it again
+        rather than skip straight to the write.
+        """
+        self._registered.discard(operator_id)
+
     async def ensure_registered(
         self, client: OperatorLithosClient, operator_id: str
     ) -> IdentityCheck:

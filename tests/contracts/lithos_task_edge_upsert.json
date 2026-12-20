@@ -1,6 +1,6 @@
 {
   "tool": "lithos_task_edge_upsert",
-  "lithos_version": "lithos 0.5.0 @ a4d2d62 (source read 2026-10-04); every envelope below is the source's, and each was also probed against a newer live Lithos (MCP serverInfo 3.2.0) — differences are recorded in observed_divergences, never substituted",
+  "lithos_version": "lithos 0.5.0 @ a4d2d62 (source read 2026-10-04); every envelope below is the source's, and each was also probed against a newer live Lithos (MCP serverInfo 3.2.0) — differences are recorded in observed_divergences, never substituted; agent-id refusals from lithos PR #489 @ 519b03f (feat/agent-id-checks, source read 2026-12-20; going live 2026-12-20)",
   "source": [
     "lithos:src/lithos/tools/tasks.py::lithos_task_edge_upsert",
     "lithos:src/lithos/coordination.py::CoordinationService.upsert_task_edge",
@@ -10,7 +10,10 @@
     "lithos:src/lithos/errors.py::AmbiguousIdPrefixError",
     "lithos:src/lithos/tools/_seam.py::tool_span",
     "lithos:src/lithos/envelopes.py::error_envelope,coordination_error_envelope",
-    "lithos-lens:tests/contracts/_tools_snapshot.json::lithos_task_edge_upsert"
+    "lithos-lens:tests/contracts/_tools_snapshot.json::lithos_task_edge_upsert",
+    "lithos:src/lithos/agent_registry.py::AgentRegistry.ensure_agent_known,_check_new_id,_not_registered (PR #489 @ 519b03f)",
+    "lithos:src/lithos/errors.py::AgentIdError (PR #489 @ 519b03f)",
+    "lithos:src/lithos/tools/_seam.py::tool_span (AgentIdError mapped unconditionally, PR #489 @ 519b03f)"
   ],
   "request": {
     "canonical": {
@@ -110,6 +113,12 @@
         "status": "error",
         "code": "parent_exists",
         "message": "task influx-backfill already has a parent (influx-epic); a task may have at most one parent. Remove the existing parent_child edge before re-parenting."
+      },
+      {
+        "status": "error",
+        "code": "agent_not_registered",
+        "message": "Agent id 'dave' is not registered. If you already have an id, use it; otherwise register this one first with lithos_agent_register(id='dave', name=..., type=...).",
+        "similar_ids": []
       }
     ]
   },

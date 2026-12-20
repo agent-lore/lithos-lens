@@ -308,6 +308,23 @@ CASES: tuple[Case, ...] = (
         "waited on.",
     ),
     Case(
+        name="agent_not_registered: the operator's registration is gone upstream",
+        action="complete",
+        envelope=envelope(
+            "agent_not_registered",
+            "Agent id 'dave' is not registered. If you already have an id, use "
+            "it; otherwise register this one first with "
+            "lithos_agent_register(id='dave', name=..., type=...).",
+            similar_ids=[],
+        ),
+        subject=SUBJECT,
+        kind="refused",
+        status_code=422,
+        headline="Lithos has no registration for your operator identity, so it "
+        "refused this write.",
+        hint_contains="register the identity first",
+    ),
+    Case(
         name="invalid_edge_type: a Lens defect, on the unknown-code path at error",
         action="edge_upsert",
         envelope=envelope("invalid_edge_type", "Unknown edge type 'blocks_maybe'."),
