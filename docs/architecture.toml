@@ -71,10 +71,12 @@ Foundation  = ["Config", "Tasks", "TaskGraph", "Knowledge", "Writes", "Logging",
 # exception file arguing why. Never split one concern across modules just to
 # move a number.
 #
-# Hold invariants and ceilings with headroom here — never a count pinned at
-# today's value, which every PR that moves it must edit. A new cross-component
-# dependency or a new/worsened over-threshold module is judged against the PR
-# base instead (see [review]).
+# A budget is a ratchet for a repository-wide count that no per-entity check
+# covers: it sits at today's count and is lowered as the count falls. Sizes and
+# counts of functions, modules and dependencies are not declared here: a new or
+# worsened over-threshold function/module, or a new cross-component dependency,
+# is a finding in the PR that introduces it (see [review]), and an accepted one
+# is one file under docs/architecture-exceptions/.
 # See [review], [policies], and docs/quality-guide.md.
 [budgets]
 component_cycles       = 0    # no component-level cycles today; keep it that way
