@@ -1,4 +1,4 @@
-.PHONY: install fmt lint typecheck test check diagrams metrics-history metrics-diff \
+.PHONY: install fmt lint typecheck test coverage check diagrams metrics-history metrics-diff \
 	contracts-snapshot contracts-verify run-fake e2e docker-build \
 	docker-up-dev docker-up-prod docker-down-dev docker-down-prod
 
@@ -17,6 +17,15 @@ typecheck:
 
 test:
 	uv run pytest
+
+# The tests under coverage, kept per function in .guardrail/coverage.json
+# (git-ignored): evidence for whoever refactors a function next, never a gate.
+# CI runs this in place of `make test` and attaches the result to each mainline
+# commit as a git note, which the guardrail hub reads.
+coverage:
+	uv run coverage run --branch --source=src/lithos_lens -m pytest
+	uv run coverage json -q -o .guardrail/coverage-report.json
+	uv run python scripts/coverage_evidence.py normalize .guardrail/coverage-report.json --tests "pytest (all of tests/, not e2e/)"
 
 check: lint typecheck test
 
