@@ -40,6 +40,7 @@ dev = [
     "grimp>=3.14",
     "import-linter>=2.12",
     "networkx>=3.0",
+    "coverage>=7.6",
 ]
 
 [tool.ruff]
