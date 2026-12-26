@@ -83,6 +83,7 @@ component_cycles       = 0    # no component-level cycles today; keep it that wa
 module_cycles          = 0    # no module-level cycles today; keep it that way
 cross_module_private_refs = 0  # no cross-module private reaches today; keep it that way
 tests_private_imports     = 0  # tests use only the public surface; keep it that way
+skipped_tests             = 0  # no test is switched off today; keep it that way
 
 # Modules over the 800-line threshold, and why each stays whole for now:
 #   write_funnel.py   the single path a curated write takes; a second funnel
