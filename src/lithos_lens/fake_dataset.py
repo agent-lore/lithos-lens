@@ -267,9 +267,11 @@ def demo_dataset() -> FakeLithosDataset:
     # the blocker chain too.
     #
     # Deliberately inert on the dashboard: every row is completed and resolved
-    # far outside any demo since-window, and the epic itself is closed, so it
-    # never enters the rollup strip (built from OPEN epics) nor the Completed
-    # section. It shows up on its own detail page and nowhere else.
+    # before any demo since-window, and the epic itself is closed, so it never
+    # enters the rollup strip (built from OPEN epics) nor the Completed
+    # section. It shows up on its own detail page and nowhere else. The dates
+    # are fixed, as every terminal row's are (see ``_ago``): a resolution dated
+    # back from today walks into a fixed since-window as the days pass.
     shard_children: tuple[TaskRecord, ...] = tuple(
         TaskRecord(
             id=f"influx-shard-{index:02d}",
@@ -277,8 +279,8 @@ def demo_dataset() -> FakeLithosDataset:
             status="completed",
             outcome="Shard migrated and verified.",
             created_by="worker-a",
-            created_at=_ago(days=200),
-            resolved_at=_ago(days=180 - index),
+            created_at="2026-02-09T09:00:00+00:00",
+            resolved_at=f"2026-03-{index + 1:02d}T15:00:00+00:00",
             tags=("project:influx", "area:data"),
         )
         for index in range(30)
@@ -543,8 +545,8 @@ def demo_dataset() -> FakeLithosDataset:
                 outcome="All shards migrated.",
                 task_type="epic",
                 created_by="planner",
-                created_at=_ago(days=210),
-                resolved_at=_ago(days=150),
+                created_at="2026-01-30T09:00:00+00:00",
+                resolved_at="2026-03-31T15:00:00+00:00",
                 tags=("project:influx",),
             ),
         )

@@ -780,6 +780,24 @@ def test_demo_dataset_is_deterministic() -> None:
     assert demo_dataset() == demo_dataset()
 
 
+def test_terminal_demo_rows_do_not_move_with_the_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The suites window terminal rows by a fixed ``since`` date, so a
+    resolution dated back from today drifts into that window: the shard epic,
+    resolved "150 days ago", entered ``since=2026-08-01`` on 2026-12-29."""
+
+    def resolutions(now: datetime) -> dict[str, str | None]:
+        monkeypatch.setattr("lithos_lens.fake_dataset._ANCHOR", now)
+        tasks = demo_dataset().tasks
+        return {task.id: task.resolved_at for task in tasks if task.resolved_at}
+
+    then = resolutions(datetime(2026, 9, 1, tzinfo=UTC))
+    later = resolutions(datetime(2031, 1, 1, tzinfo=UTC))
+
+    assert then and then == later
+
+
 def test_demo_dataset_classifies_every_open_workable_task() -> None:
     """Regression (f-003): every open workable (task-typed) row in the demo set
     must sit on exactly one frontier. A workable open task in neither ready_ids
